@@ -104,23 +104,114 @@ interface AllocationRow {
   amount_paise: number | bigint;
 }
 
+export interface SyncOutboxRecord {
+  id: string;
+  entityType: string;
+  entityId: string;
+  payloadJson: string;
+  status: 'PENDING' | 'SENT' | 'FAILED';
+  attempts: number;
+  createdAtUtc: string;
+}
+
 export function createRepositories(db: SqlExecutor) {
+  const enqueueOutbox = async (
+    tx: SqlExecutor,
+    params: { entityType: string; entityId: string; payload: unknown; createdAtUtc: string }
+  ) => {
+    await tx.run(
+      `INSERT INTO sync_outbox (id, entity_type, entity_id, payload_json, status, attempts, created_at_utc)
+       VALUES (?, ?, ?, ?, 'PENDING', 0, ?);`,
+      [
+        `outbox-${params.entityType}-${params.entityId}`,
+        params.entityType,
+        params.entityId,
+        JSON.stringify(params.payload),
+        params.createdAtUtc,
+      ]
+    );
+  };
+
+  const outbox = {
+    async listPending(limit = 50): Promise<SyncOutboxRecord[]> {
+      const rows = await db.all<{
+        id: string;
+        entity_type: string;
+        entity_id: string;
+        payload_json: string;
+        status: SyncOutboxRecord['status'];
+        attempts: number;
+        created_at_utc: string;
+      }>(
+        `SELECT id, entity_type, entity_id, payload_json, status, attempts, created_at_utc
+         FROM sync_outbox
+         WHERE status IN ('PENDING', 'FAILED')
+         ORDER BY created_at_utc ASC
+         LIMIT ?;`,
+        [limit]
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        entityType: r.entity_type,
+        entityId: r.entity_id,
+        payloadJson: r.payload_json,
+        status: r.status,
+        attempts: r.attempts,
+        createdAtUtc: r.created_at_utc,
+      }));
+    },
+
+    async markSent(ids: readonly string[]): Promise<void> {
+      for (const id of ids) {
+        await db.run(
+          `UPDATE sync_outbox SET status = 'SENT', attempts = attempts + 1 WHERE id = ?;`,
+          [id]
+        );
+      }
+    },
+
+    async markFailed(ids: readonly string[]): Promise<void> {
+      for (const id of ids) {
+        await db.run(
+          `UPDATE sync_outbox SET status = 'FAILED', attempts = attempts + 1 WHERE id = ?;`,
+          [id]
+        );
+      }
+    },
+  };
+
   const people = {
     async create(input: CreatePersonInput): Promise<PersonRecord> {
       const ts = nowUtc();
-      await db.run(
-        `INSERT INTO people (id, name, phone, address, notes, archived, created_at_utc, updated_at_utc)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?);`,
-        [
-          input.id,
-          input.name.trim(),
-          input.phone ?? null,
-          input.address ?? null,
-          input.notes ?? null,
-          ts,
-          ts,
-        ]
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO people (id, name, phone, address, notes, archived, created_at_utc, updated_at_utc)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?);`,
+          [
+            input.id,
+            input.name.trim(),
+            input.phone ?? null,
+            input.address ?? null,
+            input.notes ?? null,
+            ts,
+            ts,
+          ]
+        );
+        await enqueueOutbox(tx, {
+          entityType: 'person',
+          entityId: input.id,
+          createdAtUtc: ts,
+          payload: {
+            id: input.id,
+            name: input.name.trim(),
+            phone: input.phone ?? null,
+            address: input.address ?? null,
+            notes: input.notes ?? null,
+            archived: false,
+            updatedAtUtc: ts,
+          },
+        });
+      });
       const created = await this.getById(input.id);
       if (!created) throw new Error('Failed to load newly created person.');
       return created;
@@ -228,6 +319,31 @@ export function createRepositories(db: SqlExecutor) {
             ts,
           ]
         );
+
+        await enqueueOutbox(tx, {
+          entityType: 'transaction',
+          entityId: input.id,
+          createdAtUtc: ts,
+          payload: {
+            id: input.id,
+            idempotencyKey: input.idempotencyKey,
+            type: input.type,
+            effectiveDate: input.effectiveDate,
+            recordedAtUtc: ts,
+            paymentMethod: input.paymentMethod ?? null,
+            referenceNo: input.referenceNo ?? null,
+            note: input.note ?? null,
+            sourceDevice: input.sourceDevice ?? 'local',
+            reversesEventId: input.reversesEventId ?? null,
+            allocations: input.allocations.map((a) => ({
+              id: a.id,
+              loanId: a.loanId,
+              accountId: a.accountId ?? null,
+              component: a.component,
+              amountPaise: a.amountPaise.toString(),
+            })),
+          },
+        });
 
         return { posted: true, eventId: input.id };
       };
@@ -340,6 +456,33 @@ export function createRepositories(db: SqlExecutor) {
           ]
         );
 
+        await enqueueOutbox(tx, {
+          entityType: 'loan',
+          entityId: input.id,
+          createdAtUtc: ts,
+          payload: {
+            id: input.id,
+            personId: input.personId,
+            direction: input.direction,
+            status: 'ACTIVE',
+            currency: 'INR',
+            agreedPrincipalPaise: input.agreedPrincipalPaise.toString(),
+            interestMethod: input.interestMethod,
+            dayCountConvention: input.dayCountConvention,
+            includeStartDate: input.includeStartDate !== false,
+            startDate: input.startDate,
+            maturityDate: input.maturityDate ?? null,
+            notes: input.notes ?? null,
+            updatedAtUtc: ts,
+            initialRatePeriod: {
+              id: input.ratePeriodId,
+              effectiveFrom: input.startDate,
+              ratePpm: input.initialRatePpm.toString(),
+              ratePeriod: input.initialRatePeriod,
+            },
+          },
+        });
+
         if (input.initialDisbursement) {
           const d = input.initialDisbursement;
           await ledger.postTransaction(
@@ -383,6 +526,56 @@ export function createRepositories(db: SqlExecutor) {
       return rows.map(mapLoan);
     },
 
+    async addRatePeriod(params: {
+      id: string;
+      loanId: string;
+      effectiveFrom: string;
+      ratePpm: bigint;
+      ratePeriod: RatePeriodChange['ratePeriod'];
+      reason?: string;
+    }): Promise<void> {
+      const ts = nowUtc();
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO loan_rate_periods (id, loan_id, effective_from, rate_ppm, rate_period, created_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?);`,
+          [
+            params.id,
+            params.loanId,
+            params.effectiveFrom,
+            params.ratePpm.toString(),
+            params.ratePeriod,
+            ts,
+          ]
+        );
+        await tx.run(
+          `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
+           VALUES (?, ?, 'RATE_CHANGE', 'loan', ?, ?, ?);`,
+          [
+            `audit-${params.id}`,
+            'local',
+            params.loanId,
+            params.reason ?? `Rate changed effective ${params.effectiveFrom}`,
+            ts,
+          ]
+        );
+        await enqueueOutbox(tx, {
+          entityType: 'rate_period',
+          entityId: params.id,
+          createdAtUtc: ts,
+          payload: {
+            id: params.id,
+            loanId: params.loanId,
+            effectiveFrom: params.effectiveFrom,
+            ratePpm: params.ratePpm.toString(),
+            ratePeriod: params.ratePeriod,
+            reason: params.reason ?? null,
+            createdAtUtc: ts,
+          },
+        });
+      });
+    },
+
     async getTerms(loanId: string): Promise<LoanTerms | null> {
       const loan = await this.getById(loanId);
       if (!loan) return null;
@@ -412,5 +605,5 @@ export function createRepositories(db: SqlExecutor) {
     },
   };
 
-  return { people, loans, ledger };
+  return { people, loans, ledger, outbox };
 }

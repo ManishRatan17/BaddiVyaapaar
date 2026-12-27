@@ -1,33 +1,35 @@
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 
 const ACTIONS = [
   {
+    href: '/add-loan?direction=LENT' as const,
     title: 'Record Lent Loan',
     subtitle: 'Create a receivable and disburse principal',
   },
   {
+    href: '/add-loan?direction=BORROWED' as const,
     title: 'Record Borrowed Loan',
     subtitle: 'Create a payable and log principal received',
   },
   {
-    title: 'Record Payment / Split',
-    subtitle: 'Allocate to principal, interest, fees, or advance credit',
-  },
-  {
+    href: '/add-person' as const,
     title: 'Add Person',
     subtitle: 'Add a borrower, lender, or both',
   },
   {
-    title: 'Voice Entry (Draft Only)',
-    subtitle: 'Phase 2: hybrid STT → draft → mandatory 1-tap confirmation',
+    href: '/voice-draft' as const,
+    title: 'Voice Entry (Draft Check)',
+    subtitle: 'Test English/Hinglish draft parser → digits + words confirmation',
   },
 ];
 
 export default function QuickAddModal() {
+  const router = useRouter();
   const colorScheme = useColorScheme();
   const palette = Colors[colorScheme];
 
@@ -41,11 +43,16 @@ export default function QuickAddModal() {
       </Text>
 
       {ACTIONS.map((action) => (
-        <View
+        <Pressable
           key={action.title}
-          style={[
+          onPress={() => router.push(action.href)}
+          style={({ pressed }) => [
             styles.card,
-            { backgroundColor: palette.card, borderColor: palette.border },
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              opacity: pressed ? 0.75 : 1,
+            },
           ]}>
           <Text style={[styles.cardTitle, { color: palette.text }]}>
             {action.title}
@@ -53,7 +60,7 @@ export default function QuickAddModal() {
           <Text style={[styles.cardSubtitle, { color: palette.textMuted }]}>
             {action.subtitle}
           </Text>
-        </View>
+        </Pressable>
       ))}
 
       <StatusBar style={Platform.OS === 'ios' ? 'light' : 'auto'} />

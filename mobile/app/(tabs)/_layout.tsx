@@ -1,4 +1,4 @@
-import { Link, Tabs } from 'expo-router';
+import { useRouter, Tabs } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
@@ -7,21 +7,21 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 
 function QuickAddButton() {
+  const router = useRouter();
   const colorScheme = useColorScheme();
   const palette = Colors[colorScheme];
 
   return (
-    <Link href="/modal" asChild>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Add loan, person, or transaction"
-        style={({ pressed }) => [
-          styles.addButton,
-          { backgroundColor: palette.tint, opacity: pressed ? 0.75 : 1 },
-        ]}>
-        <Text style={styles.addButtonText}>+ Add</Text>
-      </Pressable>
-    </Link>
+    <Pressable
+      onPress={() => router.push('/modal')}
+      accessibilityRole="button"
+      accessibilityLabel="Add loan, person, or transaction"
+      style={({ pressed }) => [
+        styles.addButton,
+        { backgroundColor: palette.tint, opacity: pressed ? 0.75 : 1 },
+      ]}>
+      <Text style={styles.addButtonText}>+ Add</Text>
+    </Pressable>
   );
 }
 

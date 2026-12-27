@@ -1,0 +1,490 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+
+import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
+import { runMigrations } from '@/src/db/migrate';
+import { createRepositories } from '@/src/db/repositories';
+import type { LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
+import { computeLoanPosition } from '@/src/domain/interestEngine';
+import type {
+  DayCountConvention,
+  Direction,
+  InterestMethod,
+  LedgerEvent,
+  LoanPosition,
+  LocalDate,
+  Paise,
+  PaymentMethod,
+  RatePeriod,
+  RatePeriodChange,
+  RatePpm,
+} from '@/src/domain/types';
+import { getTodayLocalDate, makeId } from '@/src/utils/id';
+
+export interface LoanSummary {
+  loan: LoanRecord;
+  person: PersonRecord;
+  position: LoanPosition;
+  events: LedgerEvent[];
+  ratePeriods: RatePeriodChange[];
+}
+
+export interface DashboardKPIs {
+  asOfDate: LocalDate;
+  totalReceivablePrincipalPaise: Paise;
+  totalReceivableInterestUnpaidPaise: Paise;
+  totalReceivablePaise: Paise;
+  interestCollectedPaise: Paise;
+  totalPayablePrincipalPaise: Paise;
+  totalPayableInterestUnpaidPaise: Paise;
+  totalPayablePaise: Paise;
+  interestPaidPaise: Paise;
+  netInterestCashFlowPaise: Paise;
+  lentCount: number;
+  borrowedCount: number;
+}
+
+export interface AddLoanFormInput {
+  personId: string;
+  direction: Direction;
+  principalPaise: Paise;
+  interestMethod: InterestMethod;
+  dayCountConvention: DayCountConvention;
+  ratePpm: RatePpm;
+  ratePeriod: RatePeriod;
+  startDate: LocalDate;
+  maturityDate?: LocalDate;
+  paymentMethod?: PaymentMethod;
+  referenceNo?: string;
+  notes?: string;
+}
+
+export interface RecordPaymentFormInput {
+  loanId: string;
+  effectiveDate: LocalDate;
+  paymentMethod: PaymentMethod;
+  referenceNo?: string;
+  note?: string;
+  interestPaise: Paise;
+  principalPaise: Paise;
+  feePaise: Paise;
+  unallocatedCreditPaise: Paise;
+}
+
+interface LedgerContextValue {
+  ready: boolean;
+  error: string | null;
+  isWebFallback: boolean;
+  people: PersonRecord[];
+  lentSummaries: LoanSummary[];
+  borrowedSummaries: LoanSummary[];
+  kpis: DashboardKPIs;
+  getLoanSummary: (loanId: string) => LoanSummary | undefined;
+  addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
+  addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
+  recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
+  addPrincipalTopUp: (params: {
+    loanId: string;
+    amountPaise: Paise;
+    effectiveDate: LocalDate;
+    paymentMethod: PaymentMethod;
+    referenceNo?: string;
+    note?: string;
+  }) => Promise<void>;
+  changeInterestRate: (params: {
+    loanId: string;
+    effectiveFrom: LocalDate;
+    ratePpm: RatePpm;
+    ratePeriod: RatePeriod;
+    reason?: string;
+  }) => Promise<void>;
+  reversePayment: (params: { loanId: string; eventId: string; reason: string }) => Promise<void>;
+  refresh: () => Promise<void>;
+}
+
+const EMPTY_KPIS: DashboardKPIs = {
+  asOfDate: getTodayLocalDate(),
+  totalReceivablePrincipalPaise: 0n,
+  totalReceivableInterestUnpaidPaise: 0n,
+  totalReceivablePaise: 0n,
+  interestCollectedPaise: 0n,
+  totalPayablePrincipalPaise: 0n,
+  totalPayableInterestUnpaidPaise: 0n,
+  totalPayablePaise: 0n,
+  interestPaidPaise: 0n,
+  netInterestCashFlowPaise: 0n,
+  lentCount: 0,
+  borrowedCount: 0,
+};
+
+const LedgerContext = createContext<LedgerContextValue | null>(null);
+
+export function LedgerProvider({ children }: { children: React.ReactNode }) {
+  const executorRef = useRef<SqlExecutor | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [people, setPeople] = useState<PersonRecord[]>([]);
+  const [summaries, setSummaries] = useState<LoanSummary[]>([]);
+
+  const isWebFallback = Platform.OS === 'web';
+
+  const loadAll = useCallback(async (executor: SqlExecutor) => {
+    const repos = createRepositories(executor);
+    const asOfDate = getTodayLocalDate();
+
+    const [allPeople, lentLoans, borrowedLoans] = await Promise.all([
+      repos.people.list(),
+      repos.loans.listByDirection('LENT'),
+      repos.loans.listByDirection('BORROWED'),
+    ]);
+
+    const peopleMap = new Map<string, PersonRecord>();
+    for (const p of allPeople) peopleMap.set(p.id, p);
+
+    const allLoans = [...lentLoans, ...borrowedLoans];
+    const nextSummaries: LoanSummary[] = [];
+
+    for (const loan of allLoans) {
+      const person = peopleMap.get(loan.personId);
+      if (!person) continue;
+      const [terms, events] = await Promise.all([
+        repos.loans.getTerms(loan.id),
+        repos.ledger.listEventsForLoan(loan.id),
+      ]);
+      if (!terms) continue;
+      const position = computeLoanPosition(terms, events, asOfDate);
+      nextSummaries.push({
+        loan,
+        person,
+        position,
+        events,
+        ratePeriods: terms.ratePeriods,
+      });
+    }
+
+    setPeople(allPeople);
+    setSummaries(nextSummaries);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function init() {
+      if (isWebFallback) {
+        if (active) {
+          setError('SQLite persistence runs on Android/iOS (Expo Go or Dev Build). Web preview shows empty state.');
+          setReady(true);
+        }
+        return;
+      }
+
+      try {
+        const executor = await openExpoSqliteExecutor();
+        await runMigrations(executor);
+        if (!active) return;
+        executorRef.current = executor;
+        await loadAll(executor);
+        if (active) setReady(true);
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Failed to initialize database.');
+          setReady(true);
+        }
+      }
+    }
+
+    init();
+    return () => {
+      active = false;
+    };
+  }, [isWebFallback, loadAll]);
+
+  const refresh = useCallback(async () => {
+    if (!executorRef.current) return;
+    await loadAll(executorRef.current);
+  }, [loadAll]);
+
+  const addPerson = useCallback(
+    async (input: { name: string; phone?: string; notes?: string }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      const created = await repos.people.create({
+        id: makeId('person'),
+        name: input.name,
+        phone: input.phone,
+        notes: input.notes,
+      });
+      await loadAll(executorRef.current);
+      return created;
+    },
+    [loadAll]
+  );
+
+  const addLoan = useCallback(
+    async (input: AddLoanFormInput) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      const loanId = makeId('loan');
+      const eventId = makeId('tx');
+      const created = await repos.loans.create({
+        id: loanId,
+        personId: input.personId,
+        direction: input.direction,
+        agreedPrincipalPaise: input.principalPaise,
+        interestMethod: input.interestMethod,
+        dayCountConvention: input.dayCountConvention,
+        startDate: input.startDate,
+        maturityDate: input.maturityDate,
+        ratePeriodId: makeId('rp'),
+        initialRatePpm: input.ratePpm,
+        initialRatePeriod: input.ratePeriod,
+        notes: input.notes,
+        initialDisbursement: {
+          eventId,
+          idempotencyKey: `idem-${eventId}`,
+          effectiveDate: input.startDate,
+          paymentMethod: input.paymentMethod,
+          referenceNo: input.referenceNo,
+          amountPaise: input.principalPaise,
+        },
+      });
+      await loadAll(executorRef.current);
+      return created;
+    },
+    [loadAll]
+  );
+
+  const recordPayment = useCallback(
+    async (input: RecordPaymentFormInput) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      const eventId = makeId('tx');
+      const allocations = [];
+
+      if (input.feePaise > 0n) {
+        allocations.push({
+          id: makeId('alloc'),
+          loanId: input.loanId,
+          component: 'FEE' as const,
+          amountPaise: input.feePaise,
+        });
+      }
+      if (input.interestPaise > 0n) {
+        allocations.push({
+          id: makeId('alloc'),
+          loanId: input.loanId,
+          component: 'INTEREST' as const,
+          amountPaise: input.interestPaise,
+        });
+      }
+      if (input.principalPaise > 0n) {
+        allocations.push({
+          id: makeId('alloc'),
+          loanId: input.loanId,
+          component: 'PRINCIPAL' as const,
+          amountPaise: input.principalPaise,
+        });
+      }
+      if (input.unallocatedCreditPaise > 0n) {
+        allocations.push({
+          id: makeId('alloc'),
+          loanId: input.loanId,
+          component: 'UNALLOCATED_CREDIT' as const,
+          amountPaise: input.unallocatedCreditPaise,
+        });
+      }
+
+      if (allocations.length === 0) {
+        throw new Error('Enter at least one positive allocation amount.');
+      }
+
+      await repos.ledger.postTransaction({
+        id: eventId,
+        idempotencyKey: `idem-${eventId}`,
+        type: 'REPAYMENT',
+        effectiveDate: input.effectiveDate,
+        paymentMethod: input.paymentMethod,
+        referenceNo: input.referenceNo,
+        note: input.note,
+        allocations,
+      });
+
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
+  const addPrincipalTopUp = useCallback(
+    async (params: {
+      loanId: string;
+      amountPaise: Paise;
+      effectiveDate: LocalDate;
+      paymentMethod: PaymentMethod;
+      referenceNo?: string;
+      note?: string;
+    }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      if (params.amountPaise <= 0n) {
+        throw new Error('Top-up principal must be greater than ₹0.');
+      }
+      const repos = createRepositories(executorRef.current);
+      const eventId = makeId('tx');
+      await repos.ledger.postTransaction({
+        id: eventId,
+        idempotencyKey: `idem-${eventId}`,
+        type: 'DISBURSEMENT',
+        effectiveDate: params.effectiveDate,
+        paymentMethod: params.paymentMethod,
+        referenceNo: params.referenceNo,
+        note: params.note ?? 'Additional principal',
+        allocations: [
+          {
+            id: makeId('alloc'),
+            loanId: params.loanId,
+            component: 'PRINCIPAL',
+            amountPaise: params.amountPaise,
+          },
+        ],
+      });
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
+  const changeInterestRate = useCallback(
+    async (params: {
+      loanId: string;
+      effectiveFrom: LocalDate;
+      ratePpm: RatePpm;
+      ratePeriod: RatePeriod;
+      reason?: string;
+    }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      await repos.loans.addRatePeriod({
+        id: makeId('rp'),
+        loanId: params.loanId,
+        effectiveFrom: params.effectiveFrom,
+        ratePpm: params.ratePpm,
+        ratePeriod: params.ratePeriod,
+        reason: params.reason,
+      });
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
+  const reversePayment = useCallback(
+    async (params: { loanId: string; eventId: string; reason: string }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      const reversalId = makeId('rev');
+      await repos.ledger.reverseTransaction({
+        reversalId,
+        idempotencyKey: `idem-${reversalId}`,
+        reversesEventId: params.eventId,
+        effectiveDate: getTodayLocalDate(),
+        reason: params.reason,
+      });
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
+  const lentSummaries = useMemo(
+    () => summaries.filter((s) => s.loan.direction === 'LENT'),
+    [summaries]
+  );
+
+  const borrowedSummaries = useMemo(
+    () => summaries.filter((s) => s.loan.direction === 'BORROWED'),
+    [summaries]
+  );
+
+  const kpis = useMemo<DashboardKPIs>(() => {
+    if (summaries.length === 0) return EMPTY_KPIS;
+    let totalReceivablePrincipalPaise = 0n;
+    let totalReceivableInterestUnpaidPaise = 0n;
+    let interestCollectedPaise = 0n;
+    let totalPayablePrincipalPaise = 0n;
+    let totalPayableInterestUnpaidPaise = 0n;
+    let interestPaidPaise = 0n;
+
+    for (const s of summaries) {
+      if (s.loan.direction === 'LENT') {
+        totalReceivablePrincipalPaise += s.position.principalOutstandingPaise;
+        totalReceivableInterestUnpaidPaise += s.position.interestUnpaidPaise;
+        interestCollectedPaise += s.position.interestPaidPaise;
+      } else {
+        totalPayablePrincipalPaise += s.position.principalOutstandingPaise;
+        totalPayableInterestUnpaidPaise += s.position.interestUnpaidPaise;
+        interestPaidPaise += s.position.interestPaidPaise;
+      }
+    }
+
+    return {
+      asOfDate: getTodayLocalDate(),
+      totalReceivablePrincipalPaise,
+      totalReceivableInterestUnpaidPaise,
+      totalReceivablePaise: totalReceivablePrincipalPaise + totalReceivableInterestUnpaidPaise,
+      interestCollectedPaise,
+      totalPayablePrincipalPaise,
+      totalPayableInterestUnpaidPaise,
+      totalPayablePaise: totalPayablePrincipalPaise + totalPayableInterestUnpaidPaise,
+      interestPaidPaise,
+      netInterestCashFlowPaise: interestCollectedPaise - interestPaidPaise,
+      lentCount: lentSummaries.length,
+      borrowedCount: borrowedSummaries.length,
+    };
+  }, [summaries, lentSummaries.length, borrowedSummaries.length]);
+
+  const getLoanSummary = useCallback(
+    (loanId: string) => summaries.find((s) => s.loan.id === loanId),
+    [summaries]
+  );
+
+  const value = useMemo<LedgerContextValue>(
+    () => ({
+      ready,
+      error,
+      isWebFallback,
+      people,
+      lentSummaries,
+      borrowedSummaries,
+      kpis,
+      getLoanSummary,
+      addPerson,
+      addLoan,
+      recordPayment,
+      addPrincipalTopUp,
+      changeInterestRate,
+      reversePayment,
+      refresh,
+    }),
+    [
+      ready,
+      error,
+      isWebFallback,
+      people,
+      lentSummaries,
+      borrowedSummaries,
+      kpis,
+      getLoanSummary,
+      addPerson,
+      addLoan,
+      recordPayment,
+      addPrincipalTopUp,
+      changeInterestRate,
+      reversePayment,
+      refresh,
+    ]
+  );
+
+  return <LedgerContext.Provider value={value}>{children}</LedgerContext.Provider>;
+}
+
+export function useLedger(): LedgerContextValue {
+  const ctx = useContext(LedgerContext);
+  if (!ctx) throw new Error('useLedger must be used inside <LedgerProvider>.');
+  return ctx;
+}
