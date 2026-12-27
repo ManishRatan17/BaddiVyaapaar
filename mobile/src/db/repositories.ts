@@ -383,6 +383,42 @@ export function createRepositories(db: SqlExecutor) {
       return rows.map(mapLoan);
     },
 
+    async addRatePeriod(params: {
+      id: string;
+      loanId: string;
+      effectiveFrom: string;
+      ratePpm: bigint;
+      ratePeriod: RatePeriodChange['ratePeriod'];
+      reason?: string;
+    }): Promise<void> {
+      const ts = nowUtc();
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO loan_rate_periods (id, loan_id, effective_from, rate_ppm, rate_period, created_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?);`,
+          [
+            params.id,
+            params.loanId,
+            params.effectiveFrom,
+            params.ratePpm.toString(),
+            params.ratePeriod,
+            ts,
+          ]
+        );
+        await tx.run(
+          `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
+           VALUES (?, ?, 'RATE_CHANGE', 'loan', ?, ?, ?);`,
+          [
+            `audit-${params.id}`,
+            'local',
+            params.loanId,
+            params.reason ?? `Rate changed effective ${params.effectiveFrom}`,
+            ts,
+          ]
+        );
+      });
+    },
+
     async getTerms(loanId: string): Promise<LoanTerms | null> {
       const loan = await this.getById(loanId);
       if (!loan) return null;

@@ -55,6 +55,7 @@ function RootLayoutNav() {
             options={{ presentation: 'modal', title: 'Quick Add' }}
           />
           <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
+          <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
           <Stack.Screen name="add-loan" options={{ title: 'New Loan' }} />
           <Stack.Screen
             name="voice-draft"

@@ -16,6 +16,7 @@ import type {
   Paise,
   PaymentMethod,
   RatePeriod,
+  RatePeriodChange,
   RatePpm,
 } from '@/src/domain/types';
 import { getTodayLocalDate, makeId } from '@/src/utils/id';
@@ -25,6 +26,7 @@ export interface LoanSummary {
   person: PersonRecord;
   position: LoanPosition;
   events: LedgerEvent[];
+  ratePeriods: RatePeriodChange[];
 }
 
 export interface DashboardKPIs {
@@ -81,6 +83,21 @@ interface LedgerContextValue {
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
+  addPrincipalTopUp: (params: {
+    loanId: string;
+    amountPaise: Paise;
+    effectiveDate: LocalDate;
+    paymentMethod: PaymentMethod;
+    referenceNo?: string;
+    note?: string;
+  }) => Promise<void>;
+  changeInterestRate: (params: {
+    loanId: string;
+    effectiveFrom: LocalDate;
+    ratePpm: RatePpm;
+    ratePeriod: RatePeriod;
+    reason?: string;
+  }) => Promise<void>;
   reversePayment: (params: { loanId: string; eventId: string; reason: string }) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -136,7 +153,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (!terms) continue;
       const position = computeLoanPosition(terms, events, asOfDate);
-      nextSummaries.push({ loan, person, position, events });
+      nextSummaries.push({
+        loan,
+        person,
+        position,
+        events,
+        ratePeriods: terms.ratePeriods,
+      });
     }
 
     setPeople(allPeople);
@@ -291,6 +314,66 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [loadAll]
   );
 
+  const addPrincipalTopUp = useCallback(
+    async (params: {
+      loanId: string;
+      amountPaise: Paise;
+      effectiveDate: LocalDate;
+      paymentMethod: PaymentMethod;
+      referenceNo?: string;
+      note?: string;
+    }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      if (params.amountPaise <= 0n) {
+        throw new Error('Top-up principal must be greater than ₹0.');
+      }
+      const repos = createRepositories(executorRef.current);
+      const eventId = makeId('tx');
+      await repos.ledger.postTransaction({
+        id: eventId,
+        idempotencyKey: `idem-${eventId}`,
+        type: 'DISBURSEMENT',
+        effectiveDate: params.effectiveDate,
+        paymentMethod: params.paymentMethod,
+        referenceNo: params.referenceNo,
+        note: params.note ?? 'Additional principal',
+        allocations: [
+          {
+            id: makeId('alloc'),
+            loanId: params.loanId,
+            component: 'PRINCIPAL',
+            amountPaise: params.amountPaise,
+          },
+        ],
+      });
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
+  const changeInterestRate = useCallback(
+    async (params: {
+      loanId: string;
+      effectiveFrom: LocalDate;
+      ratePpm: RatePpm;
+      ratePeriod: RatePeriod;
+      reason?: string;
+    }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      await repos.loans.addRatePeriod({
+        id: makeId('rp'),
+        loanId: params.loanId,
+        effectiveFrom: params.effectiveFrom,
+        ratePpm: params.ratePpm,
+        ratePeriod: params.ratePeriod,
+        reason: params.reason,
+      });
+      await loadAll(executorRef.current);
+    },
+    [loadAll]
+  );
+
   const reversePayment = useCallback(
     async (params: { loanId: string; eventId: string; reason: string }) => {
       if (!executorRef.current) throw new Error('Database not ready.');
@@ -373,6 +456,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       addPerson,
       addLoan,
       recordPayment,
+      addPrincipalTopUp,
+      changeInterestRate,
       reversePayment,
       refresh,
     }),
@@ -388,6 +473,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       addPerson,
       addLoan,
       recordPayment,
+      addPrincipalTopUp,
+      changeInterestRate,
       reversePayment,
       refresh,
     ]

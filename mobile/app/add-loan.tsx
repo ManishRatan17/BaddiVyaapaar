@@ -26,7 +26,7 @@ import { getTodayLocalDate } from '@/src/utils/id';
 
 export default function AddLoanScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ direction?: string }>();
+  const params = useLocalSearchParams<{ direction?: string; personId?: string }>();
   const colorScheme = useColorScheme();
   const palette = Colors[colorScheme];
   const { people, addLoan } = useLedger();
@@ -34,7 +34,9 @@ export default function AddLoanScreen() {
   const [direction, setDirection] = useState<Direction>(
     params.direction === 'BORROWED' ? 'BORROWED' : 'LENT'
   );
-  const [personId, setPersonId] = useState<string>(people[0]?.id ?? '');
+  const [personId, setPersonId] = useState<string>(
+    params.personId ?? people[0]?.id ?? ''
+  );
   const [amount, setAmount] = useState('');
   const [rate, setRate] = useState('2');
   const [ratePeriod, setRatePeriod] = useState<RatePeriod>('MONTHLY');
