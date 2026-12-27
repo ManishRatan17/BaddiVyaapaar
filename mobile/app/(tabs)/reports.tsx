@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Badge,
+  Button,
+  Card,
+  SectionHeader,
+  SegmentedControl,
+  usePalette,
+} from '@/components/ui';
+import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import {
   buildLedgerReport,
@@ -20,10 +19,9 @@ import {
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function ReportsScreen() {
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
   const { lentSummaries, borrowedSummaries, kpis } = useLedger();
-  const [fyFilter, setFyFilter] = useState<string | 'ALL'>('ALL');
+  const [fyFilter, setFyFilter] = useState<string>('ALL');
 
   const reportLoans = useMemo(
     () =>
@@ -43,6 +41,17 @@ export default function ReportsScreen() {
     [reportLoans, fyFilter]
   );
 
+  const filterOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Time' },
+      ...report.availableFys.slice(0, 2).map((fy) => ({
+        value: fy,
+        label: fy.replace('FY ', ''),
+      })),
+    ],
+    [report.availableFys]
+  );
+
   const maxBarPaise = useMemo(() => {
     let max = 1n;
     for (const m of report.monthly) {
@@ -54,81 +63,65 @@ export default function ReportsScreen() {
 
   const handleShareSummary = async () => {
     try {
-      const message = formatShareableSummary(report, kpis.asOfDate);
-      await Share.share({ message });
+      await Share.share({ message: formatShareableSummary(report, kpis.asOfDate) });
     } catch (err) {
-      Alert.alert(
-        'Could not share',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      Alert.alert('Could not share', err instanceof Error ? err.message : 'Unexpected error');
     }
   };
 
   const handleShareCsv = async () => {
     try {
-      const csv = generateLedgerCsv(reportLoans, fyFilter);
       await Share.share({
         title: `baddiyaapaar-${fyFilter}.csv`,
-        message: csv,
+        message: generateLedgerCsv(reportLoans, fyFilter),
       });
     } catch (err) {
-      Alert.alert(
-        'Could not export CSV',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      Alert.alert('Could not export CSV', err instanceof Error ? err.message : 'Unexpected error');
     }
   };
 
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
       <Text style={[styles.eyebrow, { color: palette.textMuted }]}>
-        CASH VS ACCRUAL · AS OF {kpis.asOfDate}
-      </Text>
-      <Text style={[styles.heading, { color: palette.text }]}>
-        Reports & Exports
+        ANALYTICS & EXPORTS · AS OF {kpis.asOfDate}
       </Text>
 
-      {/* FY Filter Pills */}
-      <View style={styles.chipRow}>
-        {(['ALL', ...report.availableFys] as const).map((fy) => {
-          const active = fyFilter === fy;
-          return (
-            <Pressable
-              key={fy}
-              onPress={() => setFyFilter(fy)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? palette.tint : palette.border,
-                  backgroundColor: active ? palette.tint : palette.card,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: active ? '#FFFFFF' : palette.text,
-                  fontSize: 12,
-                  fontWeight: '700',
-                }}>
-                {fy === 'ALL' ? 'All Time' : fy}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {filterOptions.length > 1 ? (
+        <SegmentedControl
+          options={filterOptions}
+          value={fyFilter}
+          onChange={setFyFilter}
+        />
+      ) : null}
 
-      {/* Cash Basis */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Cash Basis ({fyFilter === 'ALL' ? 'All Time' : fyFilter})
+      {/* Cash Basis Hero */}
+      <Card style={styles.heroCard}>
+        <View style={styles.cardHeader}>
+          <Text style={[styles.cardLabel, { color: palette.textMuted }]}>
+            Net Interest Cash Flow
+          </Text>
+          <Badge label="Cash Basis" tone="info" />
+        </View>
+        <Text
+          style={[
+            styles.heroAmount,
+            {
+              color:
+                report.netInterestCashFlowPaise >= 0n
+                  ? palette.text
+                  : palette.danger,
+            },
+          ]}>
+          {formatINR(report.netInterestCashFlowPaise)}
         </Text>
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
             Interest Collected
           </Text>
           <Text style={[styles.kvVal, { color: palette.lent }]}>
@@ -136,93 +129,78 @@ export default function ReportsScreen() {
           </Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
             Interest Paid
           </Text>
           <Text style={[styles.kvVal, { color: palette.borrowed }]}>
             {formatINR(report.interestPaidPaise)}
           </Text>
         </View>
-        <View style={[styles.kvRow, styles.divider, { borderTopColor: palette.border }]}>
-          <Text style={[styles.metaBold, { color: palette.text }]}>
-            Net Interest Cash Flow
-          </Text>
-          <Text
-            style={[
-              styles.kvValBig,
-              {
-                color:
-                  report.netInterestCashFlowPaise >= 0n
-                    ? palette.lent
-                    : palette.danger,
-              },
-            ]}>
-            {formatINR(report.netInterestCashFlowPaise)}
-          </Text>
-        </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
             Principal Lent / Recovered
           </Text>
-          <Text style={[styles.metaBold, { color: palette.text }]}>
+          <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.principalDisbursedPaise)} /{' '}
             {formatINR(report.principalRecoveredPaise)}
           </Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
             Principal Borrowed / Repaid
           </Text>
-          <Text style={[styles.metaBold, { color: palette.text }]}>
+          <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.principalBorrowedPaise)} /{' '}
             {formatINR(report.principalRepaidPaise)}
           </Text>
         </View>
-      </View>
+      </Card>
 
       {/* Accrual Basis */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Accrual Basis (Current Stock)
-        </Text>
+      <Card>
+        <View style={styles.cardHeader}>
+          <Text style={[styles.sectionTitle, { color: palette.text }]}>
+            Accrued Interest (Stock)
+          </Text>
+          <Badge label="Accrual" tone="neutral" />
+        </View>
         <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Accrued interest is tracked separately from collected cash.
+          Earned or owed over time — kept distinct from collected cash.
         </Text>
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
-            Accrued Receivable (Unpaid)
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
+            Receivable (Unpaid)
           </Text>
-          <Text style={[styles.metaBold, { color: palette.lent }]}>
-            {formatINR(report.accruedReceivablePaise)} (
-            {formatINR(report.unpaidReceivableInterestPaise)})
+          <Text style={[styles.kvVal, { color: palette.lent }]}>
+            {formatINR(report.accruedReceivablePaise)} ({formatINR(report.unpaidReceivableInterestPaise)})
           </Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
-            Accrued Payable (Unpaid)
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
+            Payable (Unpaid)
           </Text>
-          <Text style={[styles.metaBold, { color: palette.borrowed }]}>
-            {formatINR(report.accruedPayablePaise)} (
-            {formatINR(report.unpaidPayableInterestPaise)})
+          <Text style={[styles.kvVal, { color: palette.borrowed }]}>
+            {formatINR(report.accruedPayablePaise)} ({formatINR(report.unpaidPayableInterestPaise)})
           </Text>
         </View>
-      </View>
+      </Card>
 
-      {/* Monthly Grouped Bars */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Monthly Interest Collected vs Paid
-        </Text>
+      {/* Monthly Chart */}
+      <SectionHeader title="Monthly Interest Trend" />
+      <Card>
+        <View style={styles.legend}>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: palette.lent }]} />
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Collected</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: palette.borrowed }]} />
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Paid</Text>
+          </View>
+        </View>
+
         {report.monthly.length === 0 ? (
-          <Text style={[styles.meta, { color: palette.textMuted }]}>
+          <Text style={[styles.meta, { color: palette.textMuted, paddingVertical: 8 }]}>
             No interest payments recorded in this period yet.
           </Text>
         ) : (
@@ -231,34 +209,32 @@ export default function ReportsScreen() {
             const paidPct = Number((m.interestPaidPaise * 100n) / maxBarPaise);
             return (
               <View key={m.month} style={styles.barBlock}>
-                <Text style={[styles.metaBold, { color: palette.text }]}>
-                  {m.month}
-                </Text>
-                <View style={styles.barRow}>
+                <Text style={[styles.barMonth, { color: palette.text }]}>{m.month}</Text>
+                <View style={styles.barTrackRow}>
                   <View
                     style={[
                       styles.barFill,
                       {
-                        width: `${Math.max(collectedPct, m.interestCollectedPaise > 0n ? 4 : 0)}%`,
+                        width: `${Math.max(collectedPct, m.interestCollectedPaise > 0n ? 6 : 0)}%`,
                         backgroundColor: palette.lent,
                       },
                     ]}
                   />
-                  <Text style={[styles.meta, { color: palette.lent }]}>
+                  <Text style={[styles.barAmount, { color: palette.lent }]}>
                     {formatINR(m.interestCollectedPaise)}
                   </Text>
                 </View>
-                <View style={styles.barRow}>
+                <View style={styles.barTrackRow}>
                   <View
                     style={[
                       styles.barFill,
                       {
-                        width: `${Math.max(paidPct, m.interestPaidPaise > 0n ? 4 : 0)}%`,
+                        width: `${Math.max(paidPct, m.interestPaidPaise > 0n ? 6 : 0)}%`,
                         backgroundColor: palette.borrowed,
                       },
                     ]}
                   />
-                  <Text style={[styles.meta, { color: palette.borrowed }]}>
+                  <Text style={[styles.barAmount, { color: palette.borrowed }]}>
                     {formatINR(m.interestPaidPaise)}
                   </Text>
                 </View>
@@ -266,25 +242,21 @@ export default function ReportsScreen() {
             );
           })
         )}
-      </View>
+      </Card>
 
-      {/* Export Actions */}
-      <View style={styles.actionRow}>
-        <Pressable
+      {/* Export Buttons */}
+      <View style={styles.exportRow}>
+        <Button
+          label="Share Summary"
           onPress={handleShareSummary}
-          style={[styles.actionBtn, { backgroundColor: palette.tint }]}>
-          <Text style={styles.actionText}>Share Summary</Text>
-        </Pressable>
-        <Pressable
+          style={{ flex: 1 }}
+        />
+        <Button
+          label="Export CSV"
+          variant="outline"
           onPress={handleShareCsv}
-          style={[
-            styles.actionBtn,
-            { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.tint },
-          ]}>
-          <Text style={[styles.actionText, { color: palette.tint }]}>
-            Export CSV
-          </Text>
-        </Pressable>
+          style={{ flex: 1 }}
+        />
       </View>
     </ScrollView>
   );
@@ -292,38 +264,40 @@ export default function ReportsScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 12, paddingBottom: 36 },
-  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
-  heading: { fontSize: 24, fontWeight: '800', marginBottom: 2 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7 },
+  heroCard: { padding: Spacing.xl, gap: Spacing.sm },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 8 },
+  cardLabel: { fontSize: 13, fontWeight: '600' },
   sectionTitle: { fontSize: 15, fontWeight: '700' },
+  heroAmount: {
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  divider: { height: 1, marginVertical: 4 },
   kvRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
   },
-  divider: { borderTopWidth: 1, paddingTop: 8, marginTop: 2 },
-  kvVal: { fontSize: 15, fontWeight: '700' },
-  kvValBig: { fontSize: 18, fontWeight: '800' },
+  kvLabel: { fontSize: 13 },
+  kvVal: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  kvValDark: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   meta: { fontSize: 12, lineHeight: 17 },
-  metaBold: { fontSize: 12, fontWeight: '700' },
-  barBlock: { gap: 4, marginTop: 4 },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legend: { flexDirection: 'row', gap: 16, marginBottom: 4 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  barBlock: { gap: 5, marginTop: 6 },
+  barMonth: { fontSize: 12, fontWeight: '700' },
+  barTrackRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   barFill: { height: 10, borderRadius: 5 },
-  actionRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  actionBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  actionText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  barAmount: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  exportRow: { flexDirection: 'row', gap: Spacing.md, marginTop: 4 },
 });

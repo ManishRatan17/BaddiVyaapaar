@@ -1,17 +1,17 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Badge,
+  Button,
+  Card,
+  Field,
+  SectionHeader,
+  SegmentedControl,
+  usePalette,
+} from '@/components/ui';
+import { Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
 import { allocatePaymentWaterfall } from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
@@ -28,8 +28,7 @@ function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
 
 export default function LoanDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
   const {
     getLoanSummary,
     recordPayment,
@@ -40,7 +39,6 @@ export default function LoanDetailScreen() {
 
   const summary = id ? getLoanSummary(id) : undefined;
 
-  // Record Payment (Interest / Principal split)
   const [interestInput, setInterestInput] = useState('');
   const [principalInput, setPrincipalInput] = useState('');
   const [waterfallInput, setWaterfallInput] = useState('');
@@ -48,12 +46,10 @@ export default function LoanDetailScreen() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [referenceNo, setReferenceNo] = useState('');
 
-  // Top-up Principal (add more principal)
   const [topUpAmount, setTopUpAmount] = useState('');
   const [topUpDate, setTopUpDate] = useState(getTodayLocalDate());
   const [topUpNote, setTopUpNote] = useState('');
 
-  // Change Interest Rate (future-only effective date)
   const [newRate, setNewRate] = useState('');
   const [newRatePeriod, setNewRatePeriod] = useState<RatePeriod>('MONTHLY');
   const [newRateDate, setNewRateDate] = useState(getTodayLocalDate());
@@ -72,7 +68,6 @@ export default function LoanDetailScreen() {
   const { loan, person, position, events, ratePeriods } = summary;
   const isLent = loan.direction === 'LENT';
   const accent = isLent ? palette.lent : palette.borrowed;
-
   const reversedIds = new Set(
     events
       .filter((e) => e.type === 'REVERSAL' && e.reversesEventId)
@@ -95,10 +90,7 @@ export default function LoanDetailScreen() {
       setInterestInput((Number(split.interestPaise) / 100).toFixed(2));
       setPrincipalInput((Number(split.principalPaise) / 100).toFixed(2));
     } catch (err) {
-      Alert.alert(
-        'Invalid amount',
-        err instanceof Error ? err.message : 'Enter a valid rupee amount.'
-      );
+      Alert.alert('Invalid amount', err instanceof Error ? err.message : 'Enter a valid rupee amount.');
     }
   };
 
@@ -107,7 +99,6 @@ export default function LoanDetailScreen() {
       parseLocalDate(paymentDate);
       const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
       const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
-
       setSaving(true);
       await recordPayment({
         loanId: loan.id,
@@ -124,10 +115,7 @@ export default function LoanDetailScreen() {
       setWaterfallInput('');
       setReferenceNo('');
     } catch (err) {
-      Alert.alert(
-        'Payment failed',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      Alert.alert('Payment failed', err instanceof Error ? err.message : 'Unexpected error');
     } finally {
       setSaving(false);
     }
@@ -148,10 +136,7 @@ export default function LoanDetailScreen() {
       setTopUpAmount('');
       setTopUpNote('');
     } catch (err) {
-      Alert.alert(
-        'Could not add principal',
-        err instanceof Error ? err.message : 'Check amount and date.'
-      );
+      Alert.alert('Could not add principal', err instanceof Error ? err.message : 'Check amount and date.');
     } finally {
       setSaving(false);
     }
@@ -176,10 +161,7 @@ export default function LoanDetailScreen() {
         `New rate applies from ${newRateDate} onward. Past accruals remain unchanged.`
       );
     } catch (err) {
-      Alert.alert(
-        'Could not change rate',
-        err instanceof Error ? err.message : 'Check rate and effective date.'
-      );
+      Alert.alert('Could not change rate', err instanceof Error ? err.message : 'Check rate and effective date.');
     } finally {
       setSaving(false);
     }
@@ -196,16 +178,9 @@ export default function LoanDetailScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await reversePayment({
-                loanId: loan.id,
-                eventId,
-                reason: 'Reversed by user',
-              });
+              await reversePayment({ loanId: loan.id, eventId, reason: 'Reversed by user' });
             } catch (err) {
-              Alert.alert(
-                'Could not reverse',
-                err instanceof Error ? err.message : 'Unexpected error'
-              );
+              Alert.alert('Could not reverse', err instanceof Error ? err.message : 'Unexpected error');
             }
           },
         },
@@ -216,371 +191,184 @@ export default function LoanDetailScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
-      {/* Summary */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text
-          style={[
-            styles.badge,
-            {
-              color: accent,
-              backgroundColor: isLent ? palette.lentBg : palette.borrowedBg,
-            },
-          ]}>
-          {isLent ? 'MONEY LENT' : 'MONEY BORROWED'}
-        </Text>
-        <Text style={[styles.title, { color: palette.text }]}>{person.name}</Text>
-        <Text style={[styles.bigAmount, { color: accent }]}>
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}>
+      {/* Hero Summary */}
+      <Card style={styles.heroCard}>
+        <Badge label={isLent ? 'Money Lent' : 'Money Borrowed'} tone={isLent ? 'lent' : 'borrowed'} />
+        <Text style={[styles.personName, { color: palette.text }]}>{person.name}</Text>
+        <Text style={[styles.heroAmount, { color: accent }]}>
           {formatINR(position.totalOutstandingPaise)}
         </Text>
         <Text style={[styles.meta, { color: palette.textMuted }]}>
-          As of {position.asOfDate} · Principal due:{' '}
-          {formatINR(position.principalOutstandingPaise)}
+          Total outstanding as of {position.asOfDate}
         </Text>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Interest accrued: {formatINR(position.interestAccruedPaise)} · Paid:{' '}
-          {formatINR(position.interestPaidPaise)} · Unpaid:{' '}
-          {formatINR(position.interestUnpaidPaise)}
-        </Text>
-      </View>
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        <View style={styles.statsRow}>
+          <View style={styles.statCol}>
+            <Text style={[styles.statLabel, { color: palette.textMuted }]}>Principal Due</Text>
+            <Text style={[styles.statVal, { color: palette.text }]}>
+              {formatINR(position.principalOutstandingPaise)}
+            </Text>
+          </View>
+          <View style={styles.statCol}>
+            <Text style={[styles.statLabel, { color: palette.textMuted }]}>Int. Accrued</Text>
+            <Text style={[styles.statVal, { color: palette.text }]}>
+              {formatINR(position.interestAccruedPaise)}
+            </Text>
+          </View>
+          <View style={styles.statCol}>
+            <Text style={[styles.statLabel, { color: palette.textMuted }]}>Int. Unpaid</Text>
+            <Text style={[styles.statVal, { color: accent }]}>
+              {formatINR(position.interestUnpaidPaise)}
+            </Text>
+          </View>
+        </View>
+      </Card>
 
       {/* Record Interest / Reduce Principal */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Record Interest / Reduce Principal
-        </Text>
-        <View style={styles.row}>
-          <TextInput
-            value={waterfallInput}
-            onChangeText={setWaterfallInput}
-            placeholder="Lump sum (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <Pressable
-            onPress={handleAutoWaterfall}
-            style={[styles.autoBtn, { borderColor: accent }]}>
-            <Text style={{ color: accent, fontWeight: '700', fontSize: 12 }}>
-              Auto Split
-            </Text>
-          </Pressable>
+      <SectionHeader title="Record Payment" />
+      <Card style={styles.formCard}>
+        <View style={styles.inlineRow}>
+          <View style={{ flex: 1 }}>
+            <Field
+              label="Lump Sum (Optional Auto Split)"
+              value={waterfallInput}
+              onChangeText={setWaterfallInput}
+              placeholder="e.g. 11000"
+              keyboardType="decimal-pad"
+            />
+          </View>
+          <Button label="Auto Split" variant="soft" compact onPress={handleAutoWaterfall} style={{ marginBottom: 4 }} />
         </View>
 
         <View style={styles.row}>
-          <TextInput
-            value={interestInput}
-            onChangeText={setInterestInput}
-            placeholder="Interest (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <TextInput
-            value={principalInput}
-            onChangeText={setPrincipalInput}
-            placeholder="Reduce principal (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
+          <View style={{ flex: 1 }}>
+            <Field
+              label="Interest (₹)"
+              value={interestInput}
+              onChangeText={setInterestInput}
+              placeholder="0"
+              keyboardType="decimal-pad"
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Field
+              label="Reduce Principal (₹)"
+              value={principalInput}
+              onChangeText={setPrincipalInput}
+              placeholder="0"
+              keyboardType="decimal-pad"
+            />
+          </View>
         </View>
 
-        <TextInput
-          value={paymentDate}
-          onChangeText={setPaymentDate}
-          placeholder="YYYY-MM-DD"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
+        <Field label="Date (YYYY-MM-DD)" value={paymentDate} onChangeText={setPaymentDate} />
+        <SegmentedControl
+          options={[
+            { value: 'UPI', label: 'UPI' },
+            { value: 'CASH', label: 'Cash' },
+            { value: 'BANK', label: 'Bank' },
+            { value: 'CHEQUE', label: 'Cheque' },
           ]}
+          value={paymentMethod}
+          onChange={setPaymentMethod}
+          accentColor={accent}
         />
-
-        <View style={styles.row}>
-          {(['UPI', 'CASH', 'BANK', 'CHEQUE'] as const).map((mode) => {
-            const active = paymentMethod === mode;
-            return (
-              <Pressable
-                key={mode}
-                onPress={() => setPaymentMethod(mode)}
-                style={[
-                  styles.modeChip,
-                  {
-                    borderColor: active ? accent : palette.border,
-                    backgroundColor: active ? accent : palette.background,
-                  },
-                ]}>
-                <Text
-                  style={{
-                    color: active ? '#FFFFFF' : palette.text,
-                    fontSize: 11,
-                    fontWeight: '700',
-                  }}>
-                  {mode}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <TextInput
-          value={referenceNo}
-          onChangeText={setReferenceNo}
-          placeholder="UTR / Reference (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-
-        <Pressable
-          disabled={saving}
+        <Field label="UTR / Reference (Optional)" value={referenceNo} onChangeText={setReferenceNo} placeholder="Optional reference" />
+        <Button
+          label={saving ? 'Posting...' : 'Post Payment'}
+          variant={isLent ? 'lent' : 'borrowed'}
           onPress={handlePostPayment}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: accent, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>
-            {saving ? 'Posting...' : 'Post Payment'}
-          </Text>
-        </Pressable>
-      </View>
+          disabled={saving}
+        />
+      </Card>
 
-      {/* Add More Principal (Top-up) */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Add More Principal (Top-up)
-        </Text>
+      {/* Add More Principal */}
+      <SectionHeader title="Add More Principal" />
+      <Card style={styles.formCard}>
         <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Posts a new disbursement entry from the effective date forward. Past interest stays untouched.
+          Posts an additional disbursement from the effective date forward without altering past interest.
         </Text>
         <View style={styles.row}>
-          <TextInput
-            value={topUpAmount}
-            onChangeText={setTopUpAmount}
-            placeholder="Extra principal (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <TextInput
-            value={topUpDate}
-            onChangeText={setTopUpDate}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
+          <View style={{ flex: 1 }}>
+            <Field
+              label="Extra Principal (₹)"
+              value={topUpAmount}
+              onChangeText={setTopUpAmount}
+              placeholder="e.g. 10000"
+              keyboardType="decimal-pad"
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Field label="Date" value={topUpDate} onChangeText={setTopUpDate} placeholder="YYYY-MM-DD" />
+          </View>
         </View>
-        <TextInput
-          value={topUpNote}
-          onChangeText={setTopUpNote}
-          placeholder="Note (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <Pressable
-          disabled={saving}
-          onPress={handleTopUpPrincipal}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: palette.tint, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>+ Add Principal</Text>
-        </Pressable>
-      </View>
+        <Field label="Note (Optional)" value={topUpNote} onChangeText={setTopUpNote} placeholder="Top-up reason" />
+        <Button label="+ Add Principal" onPress={handleTopUpPrincipal} disabled={saving} />
+      </Card>
 
-      {/* Change Interest Rate (Future-only) */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Change Interest Rate (Future Only)
-        </Text>
+      {/* Change Interest Rate */}
+      <SectionHeader title="Interest Rate (Future Only)" />
+      <Card style={styles.formCard}>
         <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Existing historical accruals keep the old rate. The new rate applies only from the effective date onward.
+          Past accruals keep the old rate. The new rate applies only from the effective date onward.
         </Text>
         <View style={styles.row}>
-          <TextInput
-            value={newRate}
-            onChangeText={setNewRate}
-            placeholder="New rate %"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          {(['MONTHLY', 'ANNUAL'] as const).map((period) => {
-            const active = newRatePeriod === period;
-            return (
-              <Pressable
-                key={period}
-                onPress={() => setNewRatePeriod(period)}
-                style={[
-                  styles.periodChip,
-                  {
-                    borderColor: active ? accent : palette.border,
-                    backgroundColor: active ? accent : palette.background,
-                  },
-                ]}>
-                <Text
-                  style={{
-                    color: active ? '#FFFFFF' : palette.text,
-                    fontSize: 11,
-                    fontWeight: '700',
-                  }}>
-                  {period === 'MONTHLY' ? '/mo' : '/yr'}
-                </Text>
-              </Pressable>
-            );
-          })}
+          <View style={{ flex: 1 }}>
+            <Field
+              label="New Rate (%)"
+              value={newRate}
+              onChangeText={setNewRate}
+              placeholder="e.g. 1.5"
+              keyboardType="decimal-pad"
+            />
+          </View>
+          <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+            <SegmentedControl
+              options={[
+                { value: 'MONTHLY', label: '/mo' },
+                { value: 'ANNUAL', label: '/yr' },
+              ]}
+              value={newRatePeriod}
+              onChange={setNewRatePeriod}
+              accentColor={accent}
+            />
+          </View>
         </View>
-        <TextInput
-          value={newRateDate}
-          onChangeText={setNewRateDate}
-          placeholder="Effective from (YYYY-MM-DD)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <TextInput
-          value={newRateReason}
-          onChangeText={setNewRateReason}
-          placeholder="Reason (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <Pressable
-          disabled={saving}
-          onPress={handleChangeRate}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: palette.borrowed, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>Apply Rate From Date</Text>
-        </Pressable>
+        <Field label="Effective From (YYYY-MM-DD)" value={newRateDate} onChangeText={setNewRateDate} />
+        <Field label="Reason (Optional)" value={newRateReason} onChangeText={setNewRateReason} placeholder="Agreed revision" />
+        <Button label="Apply Rate From Date" variant="outline" onPress={handleChangeRate} disabled={saving} />
 
-        <Text style={[styles.metaBold, { color: palette.text, marginTop: 4 }]}>
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+        <Text style={[styles.subHeading, { color: palette.textSecondary }]}>
           Rate History ({ratePeriods.length})
         </Text>
         {ratePeriods.map((rp, idx) => (
-          <Text
-            key={`${rp.effectiveFrom}-${idx}`}
-            style={[styles.meta, { color: palette.textMuted }]}>
-            • {formatRatePpm(rp.ratePpm, rp.ratePeriod)} — from {rp.effectiveFrom}
+          <Text key={`${rp.effectiveFrom}-${idx}`} style={[styles.meta, { color: palette.textMuted }]}>
+            • {formatRatePpm(rp.ratePpm, rp.ratePeriod)} — effective {rp.effectiveFrom}
           </Text>
         ))}
-      </View>
+      </Card>
 
       {/* Immutable Ledger Timeline */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Ledger Timeline ({events.length})
-        </Text>
-        {events.map((ev) => {
+      <SectionHeader title="Ledger Timeline" trailing={`${events.length} entries`} />
+      <Card padded={false}>
+        {events.map((ev, idx) => {
           const isReversed = reversedIds.has(ev.id);
           const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
-          const canReverse =
-            (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') && !isReversed;
+          const canReverse = (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') && !isReversed;
 
           return (
             <View
               key={ev.id}
-              style={[styles.eventRow, { borderTopColor: palette.border }]}>
+              style={[
+                styles.eventRow,
+                idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+              ]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text
                   style={[
@@ -601,93 +389,48 @@ export default function LoanDetailScreen() {
                 </Text>
               </View>
               {canReverse ? (
-                <Pressable
+                <Button
+                  label="Reverse"
+                  variant="danger"
+                  compact
                   onPress={() => handleReverse(ev.id)}
-                  style={[styles.reverseBtn, { borderColor: palette.danger }]}>
-                  <Text
-                    style={{
-                      color: palette.danger,
-                      fontSize: 11,
-                      fontWeight: '700',
-                    }}>
-                    Reverse
-                  </Text>
-                </Pressable>
+                />
               ) : null}
             </View>
           );
         })}
-      </View>
+      </Card>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 14, paddingBottom: 44 },
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 10 },
-  badge: {
-    alignSelf: 'flex-start',
-    fontSize: 10,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    overflow: 'hidden',
+  heroCard: { padding: Spacing.xl, gap: 6 },
+  personName: { fontSize: 18, fontWeight: '700', marginTop: 2 },
+  heroAmount: {
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: -0.9,
+    fontVariant: ['tabular-nums'],
   },
-  title: { fontSize: 20, fontWeight: '800' },
-  bigAmount: { fontSize: 28, fontWeight: '800' },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  meta: { fontSize: 12, lineHeight: 17 },
-  metaBold: { fontSize: 12, fontWeight: '700' },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-  },
-  autoBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  modeChip: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  periodChip: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    alignItems: 'center',
-  },
-  submitBtn: {
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  submitText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  divider: { height: 1, marginVertical: Spacing.sm },
+  statsRow: { flexDirection: 'row', gap: Spacing.sm },
+  statCol: { flex: 1, gap: 2 },
+  statLabel: { fontSize: 11, fontWeight: '600' },
+  statVal: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  formCard: { gap: Spacing.md },
+  row: { flexDirection: 'row', gap: Spacing.md },
+  inlineRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-end' },
+  subHeading: { fontSize: 12, fontWeight: '700' },
+  meta: { fontSize: 12, lineHeight: 17, fontVariant: ['tabular-nums'] },
   eventRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 10,
-    borderTopWidth: 1,
-    gap: 8,
+    padding: Spacing.lg,
+    gap: Spacing.sm,
   },
-  eventTitle: { fontSize: 14, fontWeight: '700' },
-  reverseBtn: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
+  eventTitle: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

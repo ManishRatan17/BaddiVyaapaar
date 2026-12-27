@@ -1,17 +1,16 @@
-import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Button,
+  Card,
+  Field,
+  SectionHeader,
+  SegmentedControl,
+  usePalette,
+} from '@/components/ui';
+import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
 import { percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import type {
@@ -27,21 +26,17 @@ import { getTodayLocalDate } from '@/src/utils/id';
 export default function AddLoanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ direction?: string; personId?: string }>();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
   const { people, addLoan } = useLedger();
 
   const [direction, setDirection] = useState<Direction>(
     params.direction === 'BORROWED' ? 'BORROWED' : 'LENT'
   );
-  const [personId, setPersonId] = useState<string>(
-    params.personId ?? people[0]?.id ?? ''
-  );
+  const [personId, setPersonId] = useState<string>(params.personId ?? people[0]?.id ?? '');
   const [amount, setAmount] = useState('');
   const [rate, setRate] = useState('2');
   const [ratePeriod, setRatePeriod] = useState<RatePeriod>('MONTHLY');
-  const [interestMethod, setInterestMethod] =
-    useState<InterestMethod>('REDUCING_SIMPLE');
+  const [interestMethod, setInterestMethod] = useState<InterestMethod>('REDUCING_SIMPLE');
   const [dayCountConvention, setDayCountConvention] =
     useState<DayCountConvention>('THIRTY_DAY_MONTH');
   const [startDate, setStartDate] = useState(getTodayLocalDate());
@@ -51,6 +46,7 @@ export default function AddLoanScreen() {
   const [saving, setSaving] = useState(false);
 
   const effectivePersonId = personId || people[0]?.id || '';
+  const accent = direction === 'LENT' ? palette.lent : palette.borrowed;
 
   const handleSave = async () => {
     if (!effectivePersonId) {
@@ -82,349 +78,188 @@ export default function AddLoanScreen() {
       });
       router.replace(`/loan/${loan.id}`);
     } catch (err) {
-      Alert.alert(
-        'Check inputs',
-        err instanceof Error ? err.message : 'Could not create loan.'
-      );
+      Alert.alert('Check inputs', err instanceof Error ? err.message : 'Could not create loan.');
     } finally {
       setSaving(false);
     }
   };
 
-  const accent = direction === 'LENT' ? palette.lent : palette.borrowed;
-
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
-      <Text style={[styles.label, { color: palette.textMuted }]}>Direction</Text>
-      <View style={styles.chipRow}>
-        {(['LENT', 'BORROWED'] as const).map((dir) => {
-          const active = direction === dir;
-          const color = dir === 'LENT' ? palette.lent : palette.borrowed;
-          return (
-            <Pressable
-              key={dir}
-              onPress={() => setDirection(dir)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? color : palette.border,
-                  backgroundColor: active ? color : palette.card,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? '#FFFFFF' : palette.text },
-                ]}>
-                {dir === 'LENT' ? 'Money Lent' : 'Money Borrowed'}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled">
+      <SegmentedControl
+        options={[
+          { value: 'LENT', label: 'Money Lent' },
+          { value: 'BORROWED', label: 'Money Borrowed' },
+        ]}
+        value={direction}
+        onChange={setDirection}
+        accentColor={accent}
+      />
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>Person *</Text>
-      {people.length === 0 ? (
-        <Link href="/add-person" asChild>
-          <Pressable
-            style={StyleSheet.flatten([
-              styles.inlineNotice,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ])}>
-            <Text style={{ color: palette.tint, fontWeight: '700' }}>
-              + Add a person first
-            </Text>
-          </Pressable>
-        </Link>
-      ) : (
-        <View style={styles.chipRowWrap}>
-          {people.map((p) => {
-            const active = effectivePersonId === p.id;
-            return (
-              <Pressable
-                key={p.id}
-                onPress={() => setPersonId(p.id)}
-                style={[
-                  styles.chipSmall,
-                  {
-                    borderColor: active ? accent : palette.border,
-                    backgroundColor: active ? accent : palette.card,
-                  },
-                ]}>
-                <Text
+      <SectionHeader title="Person & Amount" />
+      <Card style={styles.sectionCard}>
+        <Text style={[styles.label, { color: palette.textSecondary }]}>Person *</Text>
+        {people.length === 0 ? (
+          <Button
+            label="+ Add a Person First"
+            variant="soft"
+            onPress={() => router.push('/add-person')}
+          />
+        ) : (
+          <View style={styles.chipWrap}>
+            {people.map((p) => {
+              const active = effectivePersonId === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => setPersonId(p.id)}
                   style={[
-                    styles.chipText,
-                    { color: active ? '#FFFFFF' : palette.text },
+                    styles.personChip,
+                    {
+                      borderColor: active ? accent : palette.border,
+                      backgroundColor: active ? accent : palette.surfaceSubtle,
+                    },
                   ]}>
-                  {p.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
+                  <Text
+                    style={{
+                      color: active ? '#FFFFFF' : palette.text,
+                      fontSize: 13,
+                      fontWeight: '700',
+                    }}>
+                    {p.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Principal Amount (₹) *
-      </Text>
-      <TextInput
-        value={amount}
-        onChangeText={setAmount}
-        placeholder="e.g. 50000"
-        keyboardType="decimal-pad"
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
-
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Interest Rate (%) & Period
-      </Text>
-      <View style={styles.row}>
-        <TextInput
-          value={rate}
-          onChangeText={setRate}
-          placeholder="2"
+        <Field
+          label="Principal Amount (₹) *"
+          value={amount}
+          onChangeText={setAmount}
+          placeholder="e.g. 50000"
           keyboardType="decimal-pad"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              flex: 1,
-              backgroundColor: palette.card,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
         />
-        {(['MONTHLY', 'ANNUAL'] as const).map((period) => {
-          const active = ratePeriod === period;
-          return (
-            <Pressable
-              key={period}
-              onPress={() => setRatePeriod(period)}
-              style={[
-                styles.chipSmall,
-                {
-                  borderColor: active ? accent : palette.border,
-                  backgroundColor: active ? accent : palette.card,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? '#FFFFFF' : palette.text },
-                ]}>
-                {period === 'MONTHLY' ? '/mo' : '/yr'}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Interest Method
-      </Text>
-      <View style={styles.chipRow}>
-        {(
-          [
-            ['REDUCING_SIMPLE', 'Reducing'],
-            ['FLAT_SIMPLE', 'Flat Simple'],
-          ] as const
-        ).map(([val, label]) => {
-          const active = interestMethod === val;
-          return (
-            <Pressable
-              key={val}
-              onPress={() => setInterestMethod(val)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? accent : palette.border,
-                  backgroundColor: active ? accent : palette.card,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? '#FFFFFF' : palette.text },
-                ]}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+        <Field
+          label="Disbursement Date (YYYY-MM-DD)"
+          value={startDate}
+          onChangeText={setStartDate}
+          placeholder="2026-01-01"
+        />
+      </Card>
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Day Count Convention
-      </Text>
-      <View style={styles.chipRow}>
-        {(
-          [
-            ['THIRTY_DAY_MONTH', '30-Day Mo.'],
-            ['ACTUAL_365', 'Actual/365'],
-          ] as const
-        ).map(([val, label]) => {
-          const active = dayCountConvention === val;
-          return (
-            <Pressable
-              key={val}
-              onPress={() => setDayCountConvention(val)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? accent : palette.border,
-                  backgroundColor: active ? accent : palette.card,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? '#FFFFFF' : palette.text },
-                ]}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SectionHeader title="Interest Terms" />
+      <Card style={styles.sectionCard}>
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Field
+              label="Rate (%)"
+              value={rate}
+              onChangeText={setRate}
+              placeholder="2"
+              keyboardType="decimal-pad"
+            />
+          </View>
+          <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+            <Text style={[styles.label, { color: palette.textSecondary, marginBottom: 6 }]}>
+              Period
+            </Text>
+            <SegmentedControl
+              options={[
+                { value: 'MONTHLY', label: '/mo' },
+                { value: 'ANNUAL', label: '/yr' },
+              ]}
+              value={ratePeriod}
+              onChange={setRatePeriod}
+              accentColor={accent}
+            />
+          </View>
+        </View>
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Disbursement Date (YYYY-MM-DD)
-      </Text>
-      <TextInput
-        value={startDate}
-        onChangeText={setStartDate}
-        placeholder="2026-01-01"
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
+        <Text style={[styles.label, { color: palette.textSecondary }]}>Method</Text>
+        <SegmentedControl
+          options={[
+            { value: 'REDUCING_SIMPLE', label: 'Reducing Balance' },
+            { value: 'FLAT_SIMPLE', label: 'Flat Simple' },
+          ]}
+          value={interestMethod}
+          onChange={setInterestMethod}
+          accentColor={accent}
+        />
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Payment Mode
-      </Text>
-      <View style={styles.chipRowWrap}>
-        {(['UPI', 'CASH', 'BANK', 'CHEQUE'] as const).map((mode) => {
-          const active = paymentMethod === mode;
-          return (
-            <Pressable
-              key={mode}
-              onPress={() => setPaymentMethod(mode)}
-              style={[
-                styles.chipSmall,
-                {
-                  borderColor: active ? accent : palette.border,
-                  backgroundColor: active ? accent : palette.card,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? '#FFFFFF' : palette.text },
-                ]}>
-                {mode}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+        <Text style={[styles.label, { color: palette.textSecondary }]}>Day Count</Text>
+        <SegmentedControl
+          options={[
+            { value: 'THIRTY_DAY_MONTH', label: '30-Day Mo.' },
+            { value: 'ACTUAL_365', label: 'Actual / 365' },
+          ]}
+          value={dayCountConvention}
+          onChange={setDayCountConvention}
+          accentColor={accent}
+        />
+      </Card>
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>
-        Reference / UTR (Optional)
-      </Text>
-      <TextInput
-        value={referenceNo}
-        onChangeText={setReferenceNo}
-        placeholder="Optional bank/UPI reference"
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
+      <SectionHeader title="Payment Details" />
+      <Card style={styles.sectionCard}>
+        <Text style={[styles.label, { color: palette.textSecondary }]}>Mode</Text>
+        <SegmentedControl
+          options={[
+            { value: 'UPI', label: 'UPI' },
+            { value: 'CASH', label: 'Cash' },
+            { value: 'BANK', label: 'Bank' },
+            { value: 'CHEQUE', label: 'Cheque' },
+          ]}
+          value={paymentMethod}
+          onChange={setPaymentMethod}
+          accentColor={accent}
+        />
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>Notes</Text>
-      <TextInput
-        value={notes}
-        onChangeText={setNotes}
-        placeholder="Optional terms or collateral note"
-        multiline
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          {
-            minHeight: 68,
-            textAlignVertical: 'top',
-            backgroundColor: palette.card,
-            borderColor: palette.border,
-            color: palette.text,
-          },
-        ]}
-      />
+        <Field
+          label="Reference / UTR (Optional)"
+          value={referenceNo}
+          onChangeText={setReferenceNo}
+          placeholder="Optional bank or UPI reference"
+        />
 
-      <Pressable
-        disabled={saving}
+        <Field
+          label="Notes (Optional)"
+          value={notes}
+          onChangeText={setNotes}
+          placeholder="Collateral, terms, or witness note"
+          multiline
+        />
+      </Card>
+
+      <Button
+        label={
+          saving
+            ? 'Saving...'
+            : `Save ${direction === 'LENT' ? 'Lent' : 'Borrowed'} Loan`
+        }
+        variant={direction === 'LENT' ? 'lent' : 'borrowed'}
         onPress={handleSave}
-        style={[
-          styles.button,
-          { backgroundColor: accent, opacity: saving ? 0.6 : 1 },
-        ]}>
-        <Text style={styles.buttonText}>
-          {saving ? 'Saving...' : `Save ${direction === 'LENT' ? 'Lent' : 'Borrowed'} Loan`}
-        </Text>
-      </Pressable>
+        disabled={saving}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 10, paddingBottom: 36 },
-  label: { fontSize: 12, fontWeight: '700', marginTop: 4 },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  chipRow: { flexDirection: 'row', gap: 10 },
-  chipRowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  chipSmall: {
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  sectionCard: { gap: Spacing.md },
+  label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
+  row: { flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-end' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  personChip: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingVertical: 9,
+    borderRadius: Radius.pill,
     borderWidth: 1,
-    alignItems: 'center',
   },
-  chipText: { fontSize: 13, fontWeight: '700' },
-  inlineNotice: {
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 15,
-  },
-  button: {
-    marginTop: 14,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  buttonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
 });
