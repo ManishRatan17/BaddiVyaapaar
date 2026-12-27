@@ -1,0 +1,28 @@
+# Local planning docs (kept private)
+/plan.md
+/RULES.md
+
+# Secrets & signing keys
+.env
+.env.*
+local.properties
+*.keystore
+*.jks
+google-services.json
+
+# Gradle & Android build outputs
+.gradle/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Android Studio / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
