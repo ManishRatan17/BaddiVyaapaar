@@ -33,7 +33,7 @@ export default function LentLoansScreen() {
             Track principal disbursed, interest accrued, interest collected, and due dates for every borrower.
           </Text>
           <Link href="/add-loan?direction=LENT" asChild>
-            <Pressable style={[styles.cta, { backgroundColor: palette.lent }]}>
+            <Pressable style={StyleSheet.flatten([styles.cta, { backgroundColor: palette.lent }])}>
               <Text style={styles.ctaText}>+ Record Lent Loan</Text>
             </Pressable>
           </Link>
@@ -49,10 +49,10 @@ export default function LentLoansScreen() {
       {lentSummaries.map(({ loan, person, position }) => (
         <Link key={loan.id} href={`/loan/${loan.id}`} asChild>
           <Pressable
-            style={[
+            style={StyleSheet.flatten([
               styles.card,
               { backgroundColor: palette.card, borderColor: palette.border },
-            ]}>
+            ])}>
             <View style={styles.cardHeader}>
               <Text style={[styles.personName, { color: palette.text }]}>
                 {person.name}

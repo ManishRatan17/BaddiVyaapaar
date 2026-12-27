@@ -1,4 +1,4 @@
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
@@ -29,6 +29,7 @@ const ACTIONS = [
 ];
 
 export default function QuickAddModal() {
+  const router = useRouter();
   const colorScheme = useColorScheme();
   const palette = Colors[colorScheme];
 
@@ -42,24 +43,24 @@ export default function QuickAddModal() {
       </Text>
 
       {ACTIONS.map((action) => (
-        <Link key={action.title} href={action.href} asChild>
-          <Pressable
-            style={({ pressed }) => [
-              styles.card,
-              {
-                backgroundColor: palette.card,
-                borderColor: palette.border,
-                opacity: pressed ? 0.75 : 1,
-              },
-            ]}>
-            <Text style={[styles.cardTitle, { color: palette.text }]}>
-              {action.title}
-            </Text>
-            <Text style={[styles.cardSubtitle, { color: palette.textMuted }]}>
-              {action.subtitle}
-            </Text>
-          </Pressable>
-        </Link>
+        <Pressable
+          key={action.title}
+          onPress={() => router.push(action.href)}
+          style={({ pressed }) => [
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              opacity: pressed ? 0.75 : 1,
+            },
+          ]}>
+          <Text style={[styles.cardTitle, { color: palette.text }]}>
+            {action.title}
+          </Text>
+          <Text style={[styles.cardSubtitle, { color: palette.textMuted }]}>
+            {action.subtitle}
+          </Text>
+        </Pressable>
       ))}
 
       <StatusBar style={Platform.OS === 'ios' ? 'light' : 'auto'} />

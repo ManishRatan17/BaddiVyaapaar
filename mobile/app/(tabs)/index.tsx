@@ -136,10 +136,10 @@ export default function HomeDashboardScreen() {
                 href={`/loan/${item.loan.id}`}
                 asChild>
                 <Pressable
-                  style={[
+                  style={StyleSheet.flatten([
                     styles.loanRow,
                     { borderTopColor: palette.border },
-                  ]}>
+                  ])}>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[styles.loanName, { color: palette.text }]}>
                       {item.person.name}

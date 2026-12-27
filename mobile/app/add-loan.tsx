@@ -127,10 +127,10 @@ export default function AddLoanScreen() {
       {people.length === 0 ? (
         <Link href="/add-person" asChild>
           <Pressable
-            style={[
+            style={StyleSheet.flatten([
               styles.inlineNotice,
               { backgroundColor: palette.card, borderColor: palette.border },
-            ]}>
+            ])}>
             <Text style={{ color: palette.tint, fontWeight: '700' }}>
               + Add a person first
             </Text>

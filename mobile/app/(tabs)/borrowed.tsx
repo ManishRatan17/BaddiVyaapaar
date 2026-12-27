@@ -33,7 +33,7 @@ export default function BorrowedLoansScreen() {
             Keep liabilities separate from receivables. Track principal owed, interest payable, and repayments made.
           </Text>
           <Link href="/add-loan?direction=BORROWED" asChild>
-            <Pressable style={[styles.cta, { backgroundColor: palette.borrowed }]}>
+            <Pressable style={StyleSheet.flatten([styles.cta, { backgroundColor: palette.borrowed }])}>
               <Text style={styles.ctaText}>+ Record Borrowed Loan</Text>
             </Pressable>
           </Link>
@@ -49,10 +49,10 @@ export default function BorrowedLoansScreen() {
       {borrowedSummaries.map(({ loan, person, position }) => (
         <Link key={loan.id} href={`/loan/${loan.id}`} asChild>
           <Pressable
-            style={[
+            style={StyleSheet.flatten([
               styles.card,
               { backgroundColor: palette.card, borderColor: palette.border },
-            ]}>
+            ])}>
             <View style={styles.cardHeader}>
               <Text style={[styles.personName, { color: palette.text }]}>
                 {person.name}

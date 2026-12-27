@@ -58,7 +58,7 @@ export default function PeopleScreen() {
             A person can be a borrower, a lender, or both. Lent and borrowed obligations always stay separate.
           </Text>
           <Link href="/add-person" asChild>
-            <Pressable style={[styles.cta, { backgroundColor: palette.tint }]}>
+            <Pressable style={StyleSheet.flatten([styles.cta, { backgroundColor: palette.tint }])}>
               <Text style={styles.ctaText}>+ Add Person</Text>
             </Pressable>
           </Link>
