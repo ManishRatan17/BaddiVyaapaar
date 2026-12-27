@@ -1,35 +1,77 @@
 import { StatusBar } from 'expo-status-bar';
-import { Platform, StyleSheet } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import EditScreenInfo from '@/components/EditScreenInfo';
-import { Text, View } from '@/components/Themed';
+import { useColorScheme } from '@/components/useColorScheme';
+import Colors from '@/constants/Colors';
 
-export default function ModalScreen() {
+const ACTIONS = [
+  {
+    title: 'Record Lent Loan',
+    subtitle: 'Create a receivable and disburse principal',
+  },
+  {
+    title: 'Record Borrowed Loan',
+    subtitle: 'Create a payable and log principal received',
+  },
+  {
+    title: 'Record Payment / Split',
+    subtitle: 'Allocate to principal, interest, fees, or advance credit',
+  },
+  {
+    title: 'Add Person',
+    subtitle: 'Add a borrower, lender, or both',
+  },
+  {
+    title: 'Voice Entry (Draft Only)',
+    subtitle: 'Phase 2: hybrid STT → draft → mandatory 1-tap confirmation',
+  },
+];
+
+export default function QuickAddModal() {
+  const colorScheme = useColorScheme();
+  const palette = Colors[colorScheme];
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Modal</Text>
-      <View style={styles.separator} lightColor="#eee" darkColor="rgba(255,255,255,0.1)" />
-      <EditScreenInfo path="app/modal.tsx" />
+    <ScrollView
+      style={[styles.screen, { backgroundColor: palette.background }]}
+      contentContainerStyle={styles.content}>
+      <Text style={[styles.heading, { color: palette.text }]}>Quick Add</Text>
+      <Text style={[styles.subtitle, { color: palette.textMuted }]}>
+        Every entry posts an immutable transaction backed by audit history.
+      </Text>
 
-      {/* Use a light status bar on iOS to account for the black space above the modal */}
+      {ACTIONS.map((action) => (
+        <View
+          key={action.title}
+          style={[
+            styles.card,
+            { backgroundColor: palette.card, borderColor: palette.border },
+          ]}>
+          <Text style={[styles.cardTitle, { color: palette.text }]}>
+            {action.title}
+          </Text>
+          <Text style={[styles.cardSubtitle, { color: palette.textMuted }]}>
+            {action.subtitle}
+          </Text>
+        </View>
+      ))}
+
       <StatusBar style={Platform.OS === 'ios' ? 'light' : 'auto'} />
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+  screen: { flex: 1 },
+  content: { padding: 16, gap: 12 },
+  heading: { fontSize: 22, fontWeight: '800' },
+  subtitle: { fontSize: 13, lineHeight: 19, marginBottom: 4 },
+  card: {
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 4,
   },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  separator: {
-    marginVertical: 30,
-    height: 1,
-    width: '80%',
-  },
+  cardTitle: { fontSize: 15, fontWeight: '700' },
+  cardSubtitle: { fontSize: 12, lineHeight: 17 },
 });
