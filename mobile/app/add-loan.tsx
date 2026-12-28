@@ -19,6 +19,7 @@ import { usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
+import { isLargeAmount, validateInterestRate } from '@/src/domain/validations';
 import type {
   DayCountConvention,
   Direction,
@@ -167,20 +168,8 @@ export default function AddLoanScreen() {
     setStep(2);
   };
 
-  const handleSave = async () => {
-    if (!effectivePersonId) {
-      Alert.alert('Add a person first', 'Please select or add a borrower/lender.');
-      return;
-    }
+  const commitLoan = async (ratePpm: bigint) => {
     try {
-      if (parsedAmountPaise <= 0n) {
-        Alert.alert('Invalid amount', 'Principal must be greater than ₹0.');
-        setStep(1);
-        return;
-      }
-      const ratePpm = percentToRatePpm(rate);
-      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
-
       setSaving(true);
       const loan = await addLoan({
         personId: effectivePersonId,
@@ -200,6 +189,47 @@ export default function AddLoanScreen() {
       Alert.alert('Check inputs', err instanceof Error ? err.message : 'Could not create loan.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!effectivePersonId) {
+      Alert.alert('Add a person first', 'Please select or add a borrower/lender.');
+      return;
+    }
+    try {
+      if (parsedAmountPaise <= 0n) {
+        Alert.alert('Invalid amount', 'Principal must be greater than ₹0.');
+        setStep(1);
+        return;
+      }
+      const ratePpm = percentToRatePpm(rate);
+      const rateCheck = validateInterestRate(ratePpm, ratePeriod);
+      if (!rateCheck.ok) {
+        Alert.alert('Invalid interest rate', rateCheck.error);
+        return;
+      }
+      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+
+      const warnings: string[] = [];
+      if (isLargeAmount(parsedAmountPaise)) {
+        warnings.push(`Large amount: ${formatINR(parsedAmountPaise)}.`);
+      }
+      if (rateCheck.warning) {
+        warnings.push(rateCheck.warning);
+      }
+
+      if (warnings.length > 0) {
+        Alert.alert('Please double-check', warnings.join('\n\n'), [
+          { text: 'Edit', style: 'cancel' },
+          { text: 'Confirm & Save', onPress: () => commitLoan(ratePpm) },
+        ]);
+        return;
+      }
+
+      await commitLoan(ratePpm);
+    } catch (err) {
+      Alert.alert('Check inputs', err instanceof Error ? err.message : 'Could not create loan.');
     }
   };
 

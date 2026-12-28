@@ -10,6 +10,12 @@ import {
   computeLoanPosition,
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
+import {
+  assertOnOrAfterDate,
+  canDeletePerson,
+  validateIndianPhone,
+  validateInterestRate,
+} from '@/src/domain/validations';
 import type {
   DayCountConvention,
   Direction,
@@ -217,11 +223,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const addPerson = useCallback(
     async (input: { name: string; phone?: string; notes?: string }) => {
       if (!executorRef.current) throw new Error('Database not ready.');
+      const trimmedName = input.name.trim();
+      if (trimmedName.length < 2) {
+        throw new Error('Name must be at least 2 characters.');
+      }
+      const phoneCheck = validateIndianPhone(input.phone);
+      if (!phoneCheck.ok) {
+        throw new Error(phoneCheck.error);
+      }
       const repos = createRepositories(executorRef.current);
       const created = await repos.people.create({
         id: makeId('person'),
-        name: input.name,
-        phone: input.phone,
+        name: trimmedName,
+        phone: phoneCheck.normalized,
         notes: input.notes,
       });
       await loadAll(executorRef.current);
@@ -233,17 +247,39 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const softDeletePerson = useCallback(
     async (personId: string) => {
       if (!executorRef.current) throw new Error('Database not ready.');
+      const personLoans = summaries.filter((s) => s.person.id === personId);
+      const personName =
+        people.find((p) => p.id === personId)?.name ?? 'this person';
+
+      // Strictly block deleting a person with any due balance or ongoing active loan.
+      const deleteCheck = canDeletePerson(
+        personName,
+        personLoans.map((s) => ({
+          status: s.loan.status,
+          totalOutstandingPaise: s.position.totalOutstandingPaise,
+          principalOutstandingPaise: s.position.principalOutstandingPaise,
+          interestUnpaidPaise: s.position.interestUnpaidPaise,
+        }))
+      );
+      if (!deleteCheck.ok) {
+        throw new Error(deleteCheck.error);
+      }
+
       const repos = createRepositories(executorRef.current);
       await repos.people.softDelete(personId);
       await loadAll(executorRef.current);
     },
-    [loadAll]
+    [loadAll, summaries, people]
   );
 
   const addLoan = useCallback(
     async (input: AddLoanFormInput) => {
       if (!executorRef.current) throw new Error('Database not ready.');
       assertNotFutureDate(input.startDate, getTodayLocalDate(), 'Disbursement date');
+      const rateCheck = validateInterestRate(input.ratePpm, input.ratePeriod);
+      if (!rateCheck.ok) {
+        throw new Error(rateCheck.error);
+      }
       const repos = createRepositories(executorRef.current);
       const loanId = makeId('loan');
       const eventId = makeId('tx');
@@ -280,6 +316,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       if (!executorRef.current) throw new Error('Database not ready.');
       assertNotFutureDate(input.effectiveDate, getTodayLocalDate(), 'Payment date');
       const repos = createRepositories(executorRef.current);
+
+      const loan = await repos.loans.getById(input.loanId);
+      if (!loan) {
+        throw new Error('Loan not found.');
+      }
+      assertOnOrAfterDate(
+        input.effectiveDate,
+        loan.startDate,
+        'Payment date',
+        'loan start date'
+      );
 
       // Strictly enforce repayment cannot exceed outstanding principal + unpaid accrued interest + unpaid fees
       const [terms, existingEvents] = await Promise.all([
@@ -371,25 +418,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Top-up principal must be greater than ₹0.');
       }
       const repos = createRepositories(executorRef.current);
-
-      // Strictly enforce repayment cannot exceed outstanding principal + unpaid accrued interest + unpaid fees
-      const [terms, existingEvents] = await Promise.all([
-        repos.loans.getTerms(input.loanId),
-        repos.ledger.listEventsForLoan(input.loanId),
-      ]);
-      if (!terms) {
+      const loan = await repos.loans.getById(params.loanId);
+      if (!loan) {
         throw new Error('Loan not found.');
       }
-      const positionAsOf = computeLoanPosition(terms, existingEvents, input.effectiveDate);
-      const validation = validateRepaymentAgainstPosition(positionAsOf, {
-        principalPaise: input.principalPaise,
-        interestPaise: input.interestPaise,
-        feePaise: input.feePaise,
-        unallocatedCreditPaise: input.unallocatedCreditPaise,
-      });
-      if (!validation.ok) {
-        throw new Error(validation.error);
-      }
+      assertOnOrAfterDate(
+        params.effectiveDate,
+        loan.startDate,
+        'Principal top-up date',
+        'loan start date'
+      );
 
       const eventId = makeId('tx');
       await repos.ledger.postTransaction({
@@ -424,6 +462,26 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     }) => {
       if (!executorRef.current) throw new Error('Database not ready.');
       const repos = createRepositories(executorRef.current);
+      const loan = await repos.loans.getById(params.loanId);
+      if (!loan) {
+        throw new Error('Loan not found.');
+      }
+      assertOnOrAfterDate(
+        params.effectiveFrom,
+        loan.startDate,
+        'Rate change date',
+        'loan start date'
+      );
+      const rateCheck = validateInterestRate(params.ratePpm, params.ratePeriod);
+      if (!rateCheck.ok) {
+        throw new Error(rateCheck.error);
+      }
+      const existingTerms = await repos.loans.getTerms(params.loanId);
+      if (existingTerms?.ratePeriods.some((rp) => rp.effectiveFrom === params.effectiveFrom)) {
+        throw new Error(
+          `A rate period already exists starting on ${params.effectiveFrom}. Choose a different date.`
+        );
+      }
       await repos.loans.addRatePeriod({
         id: makeId('rp'),
         loanId: params.loanId,

@@ -4,28 +4,25 @@ import { Alert, ScrollView, StyleSheet } from 'react-native';
 
 import { Button, Card, Field, usePalette } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
+import { findDuplicatePerson, validateIndianPhone } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function AddPersonScreen() {
   const router = useRouter();
   const palette = usePalette();
-  const { addPerson } = useLedger();
+  const { people, addPerson } = useLedger();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const handleSave = async () => {
-    if (!name.trim()) {
-      Alert.alert('Name required', 'Please enter the person’s name.');
-      return;
-    }
+  const commitSave = async (normalizedPhone?: string) => {
     try {
       setSaving(true);
       await addPerson({
         name: name.trim(),
-        phone: phone.trim() || undefined,
+        phone: normalizedPhone,
         notes: notes.trim() || undefined,
       });
       router.back();
@@ -34,6 +31,28 @@ export default function AddPersonScreen() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSave = async () => {
+    const trimmed = name.trim();
+    if (trimmed.length < 2) {
+      Alert.alert('Name required', 'Please enter a name (at least 2 characters).');
+      return;
+    }
+    const phoneCheck = validateIndianPhone(phone);
+    if (!phoneCheck.ok) {
+      Alert.alert('Invalid phone number', phoneCheck.error);
+      return;
+    }
+    const dup = findDuplicatePerson(trimmed, phoneCheck.normalized, people);
+    if (dup) {
+      Alert.alert('Possible duplicate', `${dup.reason} Do you still want to add them?`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Add Anyway', onPress: () => commitSave(phoneCheck.normalized) },
+      ]);
+      return;
+    }
+    await commitSave(phoneCheck.normalized);
   };
 
   return (

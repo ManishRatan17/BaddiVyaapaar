@@ -4,6 +4,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { Badge, Button, Card, SectionHeader, usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
+import { canDeletePerson } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
 
 function formatRatePpm(ratePpm: bigint, period: 'MONTHLY' | 'ANNUAL'): string {
@@ -30,9 +31,24 @@ export default function PersonDetailScreen() {
   }
 
   const handleDeletePerson = () => {
+    const check = canDeletePerson(
+      person.name,
+      allLoans.map((s) => ({
+        status: s.loan.status,
+        totalOutstandingPaise: s.position.totalOutstandingPaise,
+        principalOutstandingPaise: s.position.principalOutstandingPaise,
+        interestUnpaidPaise: s.position.interestUnpaidPaise,
+      }))
+    );
+
+    if (!check.ok) {
+      Alert.alert('Cannot Delete Person', check.error);
+      return;
+    }
+
     Alert.alert(
       'Delete Person?',
-      `${person.name} will be removed from your People list, while all loans, payments, interest history, and reports stay safely preserved.`,
+      `${person.name} has no due balances or active loans. They will be removed from your People list while historical records stay preserved.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

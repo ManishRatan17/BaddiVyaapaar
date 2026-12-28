@@ -20,6 +20,12 @@ import {
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
+import {
+  assertOnOrAfterDate,
+  findDuplicateReference,
+  isLargeAmount,
+  validateInterestRate,
+} from '@/src/domain/validations';
 import type { PaymentMethod, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
@@ -182,20 +188,8 @@ export default function LoanDetailScreen() {
     }
   };
 
-  const handlePostPayment = async () => {
+  const commitPayment = async (interestPaise: bigint, principalPaise: bigint) => {
     try {
-      assertNotFutureDate(paymentDate, getTodayLocalDate(), 'Payment date');
-      const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
-      const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
-      const validation = validateRepaymentAgainstPosition(position, {
-        principalPaise,
-        interestPaise,
-        feePaise: 0n,
-      });
-      if (!validation.ok) {
-        Alert.alert('Cannot post repayment', validation.error);
-        return;
-      }
       setSaving(true);
       await recordPayment({
         loanId: loan.id,
@@ -221,10 +215,52 @@ export default function LoanDetailScreen() {
     }
   };
 
-  const handleTopUpPrincipal = async () => {
+  const handlePostPayment = async () => {
     try {
-      assertNotFutureDate(topUpDate, getTodayLocalDate(), 'Principal top-up date');
-      const amountPaise = rupeesToPaise(topUpAmount);
+      assertNotFutureDate(paymentDate, getTodayLocalDate(), 'Payment date');
+      assertOnOrAfterDate(paymentDate, loan.startDate, 'Payment date', 'loan start date');
+      const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
+      const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
+      const validation = validateRepaymentAgainstPosition(position, {
+        principalPaise,
+        interestPaise,
+        feePaise: 0n,
+      });
+      if (!validation.ok) {
+        Alert.alert('Cannot post repayment', validation.error);
+        return;
+      }
+
+      const warnings: string[] = [];
+      const dupRef = findDuplicateReference(referenceNo, events);
+      if (dupRef) {
+        warnings.push(
+          `Reference "${referenceNo.trim()}" was already used on ${dupRef.effectiveDate}.`
+        );
+      }
+      if (isLargeAmount(interestPaise + principalPaise)) {
+        warnings.push(`Large payment amount: ${formatINR(interestPaise + principalPaise)}.`);
+      }
+
+      if (warnings.length > 0) {
+        Alert.alert('Please double-check', warnings.join('\n\n'), [
+          { text: 'Edit', style: 'cancel' },
+          { text: 'Confirm & Post', onPress: () => commitPayment(interestPaise, principalPaise) },
+        ]);
+        return;
+      }
+
+      await commitPayment(interestPaise, principalPaise);
+    } catch (err) {
+      Alert.alert(
+        'Payment failed',
+        err instanceof Error ? err.message : 'Unexpected error'
+      );
+    }
+  };
+
+  const commitTopUp = async (amountPaise: bigint) => {
+    try {
       setSaving(true);
       await addPrincipalTopUp({
         loanId: loan.id,
@@ -245,10 +281,37 @@ export default function LoanDetailScreen() {
     }
   };
 
-  const handleChangeRate = async () => {
+  const handleTopUpPrincipal = async () => {
     try {
-      parseLocalDate(newRateDate);
-      const ratePpm = percentToRatePpm(newRate);
+      assertNotFutureDate(topUpDate, getTodayLocalDate(), 'Principal top-up date');
+      assertOnOrAfterDate(topUpDate, loan.startDate, 'Principal top-up date', 'loan start date');
+      const amountPaise = rupeesToPaise(topUpAmount);
+      if (amountPaise <= 0n) {
+        Alert.alert('Invalid amount', 'Top-up principal must be greater than ₹0.');
+        return;
+      }
+      if (isLargeAmount(amountPaise)) {
+        Alert.alert(
+          'Please double-check',
+          `Large top-up amount: ${formatINR(amountPaise)}.`,
+          [
+            { text: 'Edit', style: 'cancel' },
+            { text: 'Confirm & Add', onPress: () => commitTopUp(amountPaise) },
+          ]
+        );
+        return;
+      }
+      await commitTopUp(amountPaise);
+    } catch (err) {
+      Alert.alert(
+        'Could not add principal',
+        err instanceof Error ? err.message : 'Check amount and date.'
+      );
+    }
+  };
+
+  const commitRateChange = async (ratePpm: bigint) => {
+    try {
       setSaving(true);
       await changeInterestRate({
         loanId: loan.id,
@@ -270,6 +333,39 @@ export default function LoanDetailScreen() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangeRate = async () => {
+    try {
+      parseLocalDate(newRateDate);
+      assertOnOrAfterDate(newRateDate, loan.startDate, 'Rate change date', 'loan start date');
+      if (ratePeriods.some((rp) => rp.effectiveFrom === newRateDate)) {
+        Alert.alert(
+          'Duplicate date',
+          `A rate period already exists starting on ${newRateDate}. Pick another date.`
+        );
+        return;
+      }
+      const ratePpm = percentToRatePpm(newRate);
+      const rateCheck = validateInterestRate(ratePpm, newRatePeriod);
+      if (!rateCheck.ok) {
+        Alert.alert('Invalid rate', rateCheck.error);
+        return;
+      }
+      if (rateCheck.warning) {
+        Alert.alert('Please double-check', rateCheck.warning, [
+          { text: 'Edit', style: 'cancel' },
+          { text: 'Confirm & Apply', onPress: () => commitRateChange(ratePpm) },
+        ]);
+        return;
+      }
+      await commitRateChange(ratePpm);
+    } catch (err) {
+      Alert.alert(
+        'Could not change rate',
+        err instanceof Error ? err.message : 'Check rate and effective date.'
+      );
     }
   };
 
