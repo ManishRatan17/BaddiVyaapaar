@@ -1,28 +1,8 @@
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
 import { usePalette } from '@/components/ui';
-import { Radius } from '@/constants/Colors';
-
-function QuickAddButton() {
-  const router = useRouter();
-  const palette = usePalette();
-
-  return (
-    <Pressable
-      onPress={() => router.push('/modal')}
-      accessibilityRole="button"
-      accessibilityLabel="Add loan, person, or transaction"
-      style={({ pressed }) => [
-        styles.addButton,
-        { backgroundColor: palette.tint, opacity: pressed ? 0.8 : 1 },
-      ]}>
-      <Text style={styles.addButtonText}>+ New</Text>
-    </Pressable>
-  );
-}
 
 export default function TabLayout() {
   const palette = usePalette();
@@ -57,7 +37,6 @@ export default function TabLayout() {
         },
         headerTintColor: palette.text,
         headerShown: useClientOnlyValue(false, true),
-        headerRight: () => <QuickAddButton />,
       }}>
       <Tabs.Screen
         name="index"
@@ -144,18 +123,3 @@ export default function TabLayout() {
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  addButton: {
-    marginRight: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: Radius.pill,
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.1,
-  },
-});

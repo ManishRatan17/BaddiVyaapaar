@@ -50,10 +50,6 @@ function RootLayoutNav() {
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="modal"
-            options={{ presentation: 'modal', title: 'Quick Add' }}
-          />
           <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
           <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
           <Stack.Screen name="add-loan" options={{ headerShown: false }} />
