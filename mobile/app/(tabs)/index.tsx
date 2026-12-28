@@ -1,24 +1,60 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import { Card, usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import { getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
-import type { RatePeriod } from '@/src/domain/types';
+import type { Direction, Paise, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 
-type PeriodView = 'MONTHLY' | 'WEEKLY' | 'YEARLY' | 'ALL';
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 
-const PERIOD_CYCLE: readonly PeriodView[] = ['MONTHLY', 'WEEKLY', 'YEARLY', 'ALL'];
+function formatMonthLabel(monthKey: string): string {
+  if (monthKey === 'ALL') return 'All Time';
+  const [y, m] = monthKey.split('-');
+  const idx = Number(m) - 1;
+  if (Number.isNaN(idx) || idx < 0 || idx > 11) return monthKey;
+  return `${MONTH_NAMES[idx]} ${y}`;
+}
 
-const PERIOD_LABELS: Record<PeriodView, string> = {
-  MONTHLY: 'Monthly',
-  WEEKLY: 'Weekly',
-  YEARLY: 'Yearly',
-  ALL: 'All Time',
-};
+function getLast12Months(asOfDate: string): string[] {
+  const [yearStr, monthStr] = asOfDate.split('-');
+  let year = Number(yearStr);
+  let month = Number(monthStr);
+  const result: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    result.push(`${year}-${String(month).padStart(2, '0')}`);
+    month -= 1;
+    if (month < 1) {
+      month = 12;
+      year -= 1;
+    }
+  }
+  return result;
+}
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -41,12 +77,100 @@ export default function HomeDashboardScreen() {
   const isDark = scheme === 'dark';
   const { ready, error, kpis, lentSummaries, borrowedSummaries } = useLedger();
 
-  const [periodView, setPeriodView] = useState<PeriodView>('MONTHLY');
+  const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
+  const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  const cyclePeriod = () => {
-    const nextIdx = (PERIOD_CYCLE.indexOf(periodView) + 1) % PERIOD_CYCLE.length;
-    setPeriodView(PERIOD_CYCLE[nextIdx]);
-  };
+  // Build dropdown options: All Time + every month present in data + last 12 months
+  const monthOptions = useMemo(() => {
+    const set = new Set<string>(getLast12Months(kpis.asOfDate));
+    for (const s of [...lentSummaries, ...borrowedSummaries]) {
+      set.add(s.loan.startDate.slice(0, 7));
+      for (const ev of getActiveEvents(s.events)) {
+        set.add(ev.effectiveDate.slice(0, 7));
+      }
+    }
+    const sorted = Array.from(set).sort((a, b) => b.localeCompare(a));
+    return ['ALL', ...sorted];
+  }, [kpis.asOfDate, lentSummaries, borrowedSummaries]);
+
+  // Compute Money Lent & Money Borrowed totals for the selected month (or All Time stock)
+  const displayStats = useMemo(() => {
+    if (selectedMonth === 'ALL') {
+      return {
+        lentMainPaise: kpis.totalReceivablePaise,
+        lentIntPaise: kpis.totalReceivableInterestUnpaidPaise,
+        lentSubLabel: `+${formatINR(kpis.totalReceivableInterestUnpaidPaise)} int.`,
+        borrowedMainPaise: kpis.totalPayablePaise,
+        borrowedIntPaise: kpis.totalPayableInterestUnpaidPaise,
+        borrowedSubLabel: `+${formatINR(kpis.totalPayableInterestUnpaidPaise)} int.`,
+        netPaise: kpis.totalReceivablePaise - kpis.totalPayablePaise,
+        lentList: lentSummaries,
+        borrowedList: borrowedSummaries,
+      };
+    }
+
+    let lentPrincipalPaise: Paise = 0n;
+    let lentIntCollectedPaise: Paise = 0n;
+    let borrowedPrincipalPaise: Paise = 0n;
+    let borrowedIntPaidPaise: Paise = 0n;
+
+    const lentList = lentSummaries.filter((s) =>
+      getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
+    );
+    const borrowedList = borrowedSummaries.filter((s) =>
+      getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
+    );
+
+    for (const s of lentSummaries) {
+      for (const ev of getActiveEvents(s.events)) {
+        if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
+        for (const a of ev.allocations) {
+          if (a.loanId !== s.loan.id) continue;
+          if (
+            (ev.type === 'DISBURSEMENT' || ev.type === 'OPENING_BALANCE') &&
+            a.component === 'PRINCIPAL'
+          ) {
+            lentPrincipalPaise += a.amountPaise;
+          } else if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
+            lentIntCollectedPaise += a.amountPaise;
+          }
+        }
+      }
+    }
+
+    for (const s of borrowedSummaries) {
+      for (const ev of getActiveEvents(s.events)) {
+        if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
+        for (const a of ev.allocations) {
+          if (a.loanId !== s.loan.id) continue;
+          if (
+            (ev.type === 'DISBURSEMENT' || ev.type === 'OPENING_BALANCE') &&
+            a.component === 'PRINCIPAL'
+          ) {
+            borrowedPrincipalPaise += a.amountPaise;
+          } else if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
+            borrowedIntPaidPaise += a.amountPaise;
+          }
+        }
+      }
+    }
+
+    const lentMainPaise = lentPrincipalPaise + lentIntCollectedPaise;
+    const borrowedMainPaise = borrowedPrincipalPaise + borrowedIntPaidPaise;
+
+    return {
+      lentMainPaise,
+      lentIntPaise: lentIntCollectedPaise,
+      lentSubLabel: `+${formatINR(lentIntCollectedPaise)} int. earned`,
+      borrowedMainPaise,
+      borrowedIntPaise: borrowedIntPaidPaise,
+      borrowedSubLabel: `+${formatINR(borrowedIntPaidPaise)} int. paid`,
+      netPaise: lentMainPaise - borrowedMainPaise,
+      lentList,
+      borrowedList,
+    };
+  }, [selectedMonth, kpis, lentSummaries, borrowedSummaries]);
 
   // Derive overdue loans dynamically (never stored in DB)
   const overdueLoans = useMemo(
@@ -65,13 +189,20 @@ export default function HomeDashboardScreen() {
     [overdueLoans]
   );
 
-  const netPositionPaise = kpis.totalReceivablePaise - kpis.totalPayablePaise;
-  const netPrefix = netPositionPaise >= 0n ? '+' : '';
+  const activeList =
+    selectedDirection === 'LENT'
+      ? displayStats.lentList
+      : displayStats.borrowedList;
 
-  const lentCardBg = isDark ? 'rgba(16, 185, 129, 0.11)' : '#EBF8F4';
-  const lentBorder = isDark ? '#10B981' : '#0B6B53';
-  const borrowedCardBg = isDark ? '#141920' : palette.card;
-  const borrowedBorder = isDark ? '#26303D' : palette.border;
+  const isLentSelected = selectedDirection === 'LENT';
+  const netPrefix = displayStats.netPaise >= 0n ? '+' : '';
+
+  const lentActiveBg = isDark ? 'rgba(16, 185, 129, 0.12)' : '#EBF8F4';
+  const lentAccent = isDark ? '#34D399' : '#0B6B53';
+  const borrowedActiveBg = isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF3E2';
+  const borrowedAccent = isDark ? '#FBBF24' : '#A65E00';
+  const idleCardBg = isDark ? '#141920' : palette.card;
+  const idleBorder = isDark ? '#26303D' : palette.border;
   const overdueBg = isDark ? 'rgba(244, 63, 94, 0.16)' : '#FEECEC';
   const overdueBorder = isDark ? 'rgba(244, 63, 94, 0.45)' : '#FCA5A5';
   const overdueFg = isDark ? '#FB7185' : '#B91C1C';
@@ -83,15 +214,15 @@ export default function HomeDashboardScreen() {
         style={styles.screen}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}>
-        {/* Top Row: View Label + Period Selector Pill */}
+        {/* Top Row: Heading + Proper Month Dropdown */}
         <View style={styles.topRow}>
           <Text style={[styles.screenHeading, { color: palette.text }]}>
             Lent vs Borrowed
           </Text>
           <Pressable
-            onPress={cyclePeriod}
+            onPress={() => setDropdownOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel="Switch summary period"
+            accessibilityLabel="Choose month filter"
             style={({ pressed }) => [
               styles.periodPill,
               {
@@ -101,7 +232,7 @@ export default function HomeDashboardScreen() {
               },
             ]}>
             <Text style={[styles.periodText, { color: palette.text }]}>
-              {PERIOD_LABELS[periodView]}
+              {formatMonthLabel(selectedMonth)}
             </Text>
             <Text style={[styles.periodChevron, { color: palette.textSecondary }]}>
               ⌄
@@ -123,7 +254,7 @@ export default function HomeDashboardScreen() {
           </Card>
         ) : null}
 
-        {/* Overdue Pill Strip (only shown when real overdue loans exist) */}
+        {/* Overdue Strip (only shown when real overdue loans exist) */}
         {overdueLoans.length > 0 ? (
           <ScrollView
             horizontal
@@ -149,58 +280,72 @@ export default function HomeDashboardScreen() {
           </ScrollView>
         ) : null}
 
-        {/* Side-by-side Money Lent & Money Borrowed Cards */}
+        {/* Interactive Side-by-side Money Lent & Money Borrowed Cards */}
         <View style={styles.cardsRow}>
           <Pressable
-            onPress={() => router.push('/(tabs)/lent')}
+            onPress={() => setSelectedDirection('LENT')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isLentSelected }}
             style={({ pressed }) => [
               styles.summaryCard,
               {
-                backgroundColor: lentCardBg,
-                borderColor: lentBorder,
+                backgroundColor: isLentSelected ? lentActiveBg : idleCardBg,
+                borderColor: isLentSelected ? lentAccent : idleBorder,
+                borderWidth: isLentSelected ? 1.5 : 1,
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <Text style={[styles.cardTitle, { color: isDark ? '#34D399' : '#0B6B53' }]}>
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: isLentSelected ? lentAccent : palette.textSecondary },
+              ]}>
               Money Lent
             </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[styles.cardAmount, { color: palette.text }]}>
-              {formatINR(kpis.totalReceivablePaise)}
+              {formatINR(displayStats.lentMainPaise)}
             </Text>
             <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-              +{formatINR(kpis.totalReceivableInterestUnpaidPaise)} int.
+              {displayStats.lentSubLabel}
             </Text>
           </Pressable>
 
           <Pressable
-            onPress={() => router.push('/(tabs)/borrowed')}
+            onPress={() => setSelectedDirection('BORROWED')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: !isLentSelected }}
             style={({ pressed }) => [
               styles.summaryCard,
               {
-                backgroundColor: borrowedCardBg,
-                borderColor: borrowedBorder,
+                backgroundColor: !isLentSelected ? borrowedActiveBg : idleCardBg,
+                borderColor: !isLentSelected ? borrowedAccent : idleBorder,
+                borderWidth: !isLentSelected ? 1.5 : 1,
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <Text style={[styles.cardTitle, { color: palette.textSecondary }]}>
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
+              ]}>
               Money Borrowed
             </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[styles.cardAmount, { color: palette.text }]}>
-              {formatINR(kpis.totalPayablePaise)}
+              {formatINR(displayStats.borrowedMainPaise)}
             </Text>
             <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-              +{formatINR(kpis.totalPayableInterestUnpaidPaise)} int.
+              {displayStats.borrowedSubLabel}
             </Text>
           </Pressable>
         </View>
 
-        {/* Right-aligned Net Position Pill */}
+        {/* Right-aligned Net Pill */}
         <View style={styles.netRow}>
           <View
             style={[
@@ -213,39 +358,50 @@ export default function HomeDashboardScreen() {
             <Text
               style={[
                 styles.netPillText,
-                {
-                  color:
-                    netPositionPaise >= 0n
-                      ? isDark
-                        ? '#34D399'
-                        : '#0B6B53'
-                      : overdueFg,
-                },
+                { color: displayStats.netPaise >= 0n ? lentAccent : overdueFg },
               ]}>
               Net {netPrefix}
-              {formatINR(netPositionPaise)}
+              {formatINR(displayStats.netPaise)}
             </Text>
           </View>
         </View>
 
-        {/* PEOPLE WHO OWE YOU */}
+        {/* Dynamic Detail List for Selected Card (Lent vs Borrowed) */}
         <View style={styles.sectionBlock}>
-          <Text style={[styles.sectionEyebrow, { color: palette.textMuted }]}>
-            PEOPLE WHO OWE YOU ({lentSummaries.length})
-          </Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionEyebrow, { color: palette.textMuted }]}>
+              {isLentSelected
+                ? `PEOPLE WHO OWE YOU (${activeList.length})`
+                : `PEOPLE YOU OWE (${activeList.length})`}
+              {selectedMonth !== 'ALL' ? ` · ${formatMonthLabel(selectedMonth)}` : ''}
+            </Text>
+          </View>
 
-          {lentSummaries.length === 0 ? (
+          {activeList.length === 0 ? (
             <View style={[styles.emptyRow, { borderTopColor: palette.border }]}>
               <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-                {ready
-                  ? 'No one owes you money yet. Tap "+ New Loan" below to record one.'
-                  : 'Loading ledger...'}
+                {!ready
+                  ? 'Loading ledger...'
+                  : selectedMonth !== 'ALL'
+                    ? `No ${isLentSelected ? 'lent' : 'borrowed'} activity in ${formatMonthLabel(
+                        selectedMonth
+                      )}. Switch filter to All Time to see all loans.`
+                    : isLentSelected
+                      ? 'No one owes you money yet. Tap "+ New Loan" below to record one.'
+                      : 'You have no borrowed loans recorded yet.'}
               </Text>
             </View>
           ) : (
-            lentSummaries.map((item) => {
+            activeList.map((item) => {
               const latestRate = item.ratePeriods[item.ratePeriods.length - 1];
               const isOverdue = overdueIds.has(item.loan.id);
+              const rowAccent = isLentSelected ? lentAccent : borrowedAccent;
+              const rowAvatarBg = isLentSelected
+                ? isDark
+                  ? '#0E2E24'
+                  : '#E6F4F0'
+                : palette.borrowedBg;
+
               return (
                 <Pressable
                   key={item.loan.id}
@@ -257,16 +413,8 @@ export default function HomeDashboardScreen() {
                       opacity: pressed ? 0.72 : 1,
                     },
                   ]}>
-                  <View
-                    style={[
-                      styles.avatar,
-                      { backgroundColor: isDark ? '#0E2E24' : '#E6F4F0' },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.avatarText,
-                        { color: isDark ? '#34D399' : '#0B6B53' },
-                      ]}>
+                  <View style={[styles.avatar, { backgroundColor: rowAvatarBg }]}>
+                    <Text style={[styles.avatarText, { color: rowAccent }]}>
                       {getInitials(item.person.name)}
                     </Text>
                   </View>
@@ -279,24 +427,24 @@ export default function HomeDashboardScreen() {
                         {item.person.name}
                       </Text>
                       {isOverdue ? (
-                        <View style={[styles.overdueDot, { backgroundColor: overdueFg }]} />
+                        <View
+                          style={[styles.overdueDot, { backgroundColor: overdueFg }]}
+                        />
                       ) : null}
                     </View>
                     <Text style={[styles.personMeta, { color: palette.textMuted }]}>
-                      Lent
+                      {isLentSelected ? 'Lent' : 'Borrowed'}
                       {latestRate
                         ? ` · ${formatRateCompact(latestRate.ratePpm, latestRate.ratePeriod)}`
                         : ''}
-                      {` · ${item.loan.interestMethod === 'FLAT_SIMPLE' ? 'Flat' : 'Reducing'}`}
+                      {` · ${
+                        item.loan.interestMethod === 'FLAT_SIMPLE' ? 'Flat' : 'Reducing'
+                      }`}
                     </Text>
                   </View>
 
                   <View style={styles.personAmounts}>
-                    <Text
-                      style={[
-                        styles.personTotal,
-                        { color: isDark ? '#34D399' : '#0B6B53' },
-                      ]}>
+                    <Text style={[styles.personTotal, { color: rowAccent }]}>
                       {formatINR(item.position.totalOutstandingPaise)}
                     </Text>
                     <Text style={[styles.personBreakdown, { color: palette.textMuted }]}>
@@ -309,81 +457,13 @@ export default function HomeDashboardScreen() {
             })
           )}
         </View>
-
-        {/* PEOPLE YOU OWE (shown when borrowed loans exist) */}
-        {borrowedSummaries.length > 0 ? (
-          <View style={styles.sectionBlock}>
-            <Text style={[styles.sectionEyebrow, { color: palette.textMuted }]}>
-              PEOPLE YOU OWE ({borrowedSummaries.length})
-            </Text>
-
-            {borrowedSummaries.map((item) => {
-              const latestRate = item.ratePeriods[item.ratePeriods.length - 1];
-              const isOverdue = overdueIds.has(item.loan.id);
-              return (
-                <Pressable
-                  key={item.loan.id}
-                  onPress={() => router.push(`/loan/${item.loan.id}`)}
-                  style={({ pressed }) => [
-                    styles.personRow,
-                    {
-                      borderBottomColor: palette.border,
-                      opacity: pressed ? 0.72 : 1,
-                    },
-                  ]}>
-                  <View
-                    style={[
-                      styles.avatar,
-                      { backgroundColor: palette.borrowedBg },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.avatarText,
-                        { color: palette.borrowed },
-                      ]}>
-                      {getInitials(item.person.name)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.personInfo}>
-                    <View style={styles.nameLine}>
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.personName, { color: palette.text }]}>
-                        {item.person.name}
-                      </Text>
-                      {isOverdue ? (
-                        <View style={[styles.overdueDot, { backgroundColor: overdueFg }]} />
-                      ) : null}
-                    </View>
-                    <Text style={[styles.personMeta, { color: palette.textMuted }]}>
-                      Borrowed
-                      {latestRate
-                        ? ` · ${formatRateCompact(latestRate.ratePpm, latestRate.ratePeriod)}`
-                        : ''}
-                      {` · ${item.loan.interestMethod === 'FLAT_SIMPLE' ? 'Flat' : 'Reducing'}`}
-                    </Text>
-                  </View>
-
-                  <View style={styles.personAmounts}>
-                    <Text style={[styles.personTotal, { color: palette.borrowed }]}>
-                      {formatINR(item.position.totalOutstandingPaise)}
-                    </Text>
-                    <Text style={[styles.personBreakdown, { color: palette.textMuted }]}>
-                      {formatINR(item.position.principalOutstandingPaise)} +{' '}
-                      {formatINR(item.position.interestUnpaidPaise)} int.
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
       </ScrollView>
 
       {/* Floating + New Loan Pill FAB */}
       <Pressable
-        onPress={() => router.push('/add-loan')}
+        onPress={() =>
+          router.push(`/add-loan?direction=${selectedDirection}`)
+        }
         accessibilityRole="button"
         accessibilityLabel="Create new loan"
         style={({ pressed }) => [
@@ -392,6 +472,79 @@ export default function HomeDashboardScreen() {
         ]}>
         <Text style={styles.fabText}>+ New Loan</Text>
       </Pressable>
+
+      {/* Proper Month Picker Dropdown Modal */}
+      <Modal
+        visible={dropdownOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDropdownOpen(false)}>
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setDropdownOpen(false)}>
+          <Pressable
+            style={[
+              styles.dropdownSheet,
+              {
+                backgroundColor: isDark ? '#141920' : palette.card,
+                borderColor: isDark ? '#26303D' : palette.border,
+              },
+            ]}
+            onPress={(e) => e.stopPropagation()}>
+            <View style={styles.dropdownHeader}>
+              <Text style={[styles.dropdownTitle, { color: palette.text }]}>
+                Select Month
+              </Text>
+              <Pressable onPress={() => setDropdownOpen(false)}>
+                <Text style={{ color: lentAccent, fontWeight: '700', fontSize: 14 }}>
+                  Done
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.dropdownScroll} showsVerticalScrollIndicator={false}>
+              {monthOptions.map((option) => {
+                const active = option === selectedMonth;
+                return (
+                  <Pressable
+                    key={option}
+                    onPress={() => {
+                      setSelectedMonth(option);
+                      setDropdownOpen(false);
+                    }}
+                    style={[
+                      styles.dropdownRow,
+                      {
+                        borderTopColor: palette.border,
+                        backgroundColor: active
+                          ? isDark
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : '#EBF8F4'
+                          : 'transparent',
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.dropdownOptionText,
+                        {
+                          color: active ? lentAccent : palette.text,
+                          fontWeight: active ? '800' : '600',
+                        },
+                      ]}>
+                      {formatMonthLabel(option)}
+                    </Text>
+                    {active ? (
+                      <Text style={{ color: lentAccent, fontWeight: '800', fontSize: 16 }}>
+                        ✓
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -429,7 +582,6 @@ const styles = StyleSheet.create({
   periodChevron: { fontSize: 14, fontWeight: '700', marginTop: -3 },
   noticeText: { fontSize: 12, fontWeight: '600', lineHeight: 17 },
 
-  // Overdue strip
   overdueRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -453,7 +605,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // Summary cards
   cardsRow: {
     flexDirection: 'row',
     gap: Spacing.md,
@@ -462,7 +613,6 @@ const styles = StyleSheet.create({
   summaryCard: {
     flex: 1,
     borderRadius: Radius.xl,
-    borderWidth: 1.25,
     paddingHorizontal: 16,
     paddingVertical: 18,
     gap: 4,
@@ -485,7 +635,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // Net pill
   netRow: {
     alignItems: 'flex-end',
     marginTop: -2,
@@ -502,15 +651,19 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // People list
   sectionBlock: {
     marginTop: 4,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
   },
   sectionEyebrow: {
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.7,
-    marginBottom: 8,
   },
   emptyRow: {
     borderTopWidth: 1,
@@ -576,7 +729,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // Floating + New Loan button
   fab: {
     position: 'absolute',
     right: 16,
@@ -594,5 +746,44 @@ const styles = StyleSheet.create({
     color: '#052E1C',
     fontSize: 15,
     fontWeight: '800',
+  },
+
+  // Month Dropdown Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  dropdownSheet: {
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    borderTopWidth: 1,
+    maxHeight: '60%',
+    paddingBottom: 24,
+  },
+  dropdownHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.lg,
+  },
+  dropdownTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  dropdownScroll: {
+    flexGrow: 0,
+  },
+  dropdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+  },
+  dropdownOptionText: {
+    fontSize: 15,
   },
 });
