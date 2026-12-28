@@ -1,6 +1,7 @@
 import { useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Badge,
@@ -507,17 +508,53 @@ export default function LoanDetailScreen() {
             value={paymentDate}
             onChangeText={setPaymentDate}
           />
-          <SegmentedControl
-            options={[
-              { value: 'UPI', label: 'UPI' },
-              { value: 'CASH', label: 'Cash' },
-              { value: 'BANK', label: 'Bank' },
-              { value: 'CHEQUE', label: 'Cheque' },
-            ]}
-            value={paymentMethod}
-            onChange={setPaymentMethod}
-            accentColor={accent}
-          />
+          <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
+            Payment Mode
+          </Text>
+          <View style={styles.paymentModeRow}>
+            {(
+              [
+                { value: 'UPI', label: 'UPI', iosIcon: 'bolt.fill', androidIcon: 'bolt' },
+                { value: 'CASH', label: 'Cash', iosIcon: 'banknote', androidIcon: 'payments' },
+                { value: 'BANK', label: 'Bank', iosIcon: 'building.columns', androidIcon: 'account_balance' },
+                { value: 'CHEQUE', label: 'Cheque', iosIcon: 'doc.text', androidIcon: 'receipt_long' },
+              ] as const
+            ).map((mode) => {
+              const active = paymentMethod === mode.value;
+              const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
+              return (
+                <Pressable
+                  key={mode.value}
+                  onPress={() => setPaymentMethod(mode.value)}
+                  style={[
+                    styles.modePill,
+                    {
+                      backgroundColor: active ? activeFill : palette.card,
+                      borderColor: active ? accent : palette.border,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={{
+                      ios: mode.iosIcon as any,
+                      android: mode.androidIcon as any,
+                      web: mode.androidIcon as any,
+                    }}
+                    tintColor={active ? accent : palette.textMuted}
+                    size={14}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 12,
+                      color: active ? palette.text : palette.textMuted,
+                      fontWeight: active ? '700' : '600',
+                    }}>
+                    {mode.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Field
             label="UTR / Reference (Optional)"
             value={referenceNo}
@@ -848,4 +885,16 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   eventMeta: { fontSize: 11, lineHeight: 16 },
+  paymentModeRow: { flexDirection: 'row', gap: 7 },
+  modePill: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+  },
 });
