@@ -1,7 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Badge, Button, Card, SectionHeader, usePalette } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  LockedActionModal,
+  NotFoundCard,
+  SectionHeader,
+  usePalette,
+  useToast,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { canDeletePerson } from '@/src/domain/validations';
@@ -19,14 +29,19 @@ export default function PersonDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const palette = usePalette();
   const { people, lentSummaries, borrowedSummaries, softDeletePerson } = useLedger();
+  const { showToast } = useToast();
+  const [lockedMessage, setLockedMessage] = useState<string | null>(null);
 
   const person = people.find((p) => p.id === id);
 
   if (!person) {
     return (
-      <View style={[styles.center, { backgroundColor: palette.background }]}>
-        <Text style={{ color: palette.textMuted }}>Person not found.</Text>
-      </View>
+      <NotFoundCard
+        title="Person Not Found"
+        description="This contact may have been removed from your active People list."
+        primaryLabel="Back to People"
+        onPrimary={() => router.back()}
+      />
     );
   }
 
@@ -42,7 +57,7 @@ export default function PersonDetailScreen() {
     );
 
     if (!check.ok) {
-      Alert.alert('Cannot Delete Person', check.error);
+      setLockedMessage(check.error);
       return;
     }
 
@@ -57,11 +72,15 @@ export default function PersonDetailScreen() {
           onPress: async () => {
             try {
               await softDeletePerson(person.id);
+              showToast({
+                tone: 'success',
+                title: 'Person Removed',
+                subtitle: `${person.name} removed; financial records preserved.`,
+              });
               router.back();
             } catch (err) {
-              Alert.alert(
-                'Could not delete',
-                err instanceof Error ? err.message : 'Unexpected error'
+              setLockedMessage(
+                err instanceof Error ? err.message : 'Could not delete person.'
               );
             }
           },
@@ -211,6 +230,14 @@ export default function PersonDetailScreen() {
           })
         )}
       </Card>
+
+      <LockedActionModal
+        visible={lockedMessage !== null}
+        title="Cannot Delete Person"
+        message={lockedMessage ?? ''}
+        actionLabel="Got It"
+        onClose={() => setLockedMessage(null)}
+      />
     </ScrollView>
   );
 }

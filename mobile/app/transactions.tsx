@@ -2,7 +2,13 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Badge, Card, EmptyState, SegmentedControl, usePalette } from '@/components/ui';
+import {
+  Badge,
+  Card,
+  SearchZeroMatchCard,
+  SegmentedControl,
+  usePalette,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { buildTransactionLog } from '@/src/domain/reports';
@@ -80,10 +86,16 @@ export default function TransactionsScreen() {
       </Text>
 
       {entries.length === 0 ? (
-        <EmptyState
-          glyph="≡"
-          title="No matching transactions"
-          description="Try clearing your search or switching the filter above."
+        <SearchZeroMatchCard
+          filterLabel={
+            [filter !== 'ALL' ? filter : null, search.trim() || null]
+              .filter(Boolean)
+              .join(' + ') || 'All Transactions'
+          }
+          onClear={() => {
+            setSearch('');
+            setFilter('ALL');
+          }}
         />
       ) : (
         <Card padded={false}>

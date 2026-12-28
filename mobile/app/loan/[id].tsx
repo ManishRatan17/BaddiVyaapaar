@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -8,9 +8,13 @@ import {
   Button,
   Card,
   Field,
+  InlineBanner,
+  NotFoundCard,
+  PaymentReceiptCard,
   SectionHeader,
   SegmentedControl,
   usePalette,
+  useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
@@ -71,8 +75,10 @@ function formatEventLabel(type: string): string {
 }
 
 export default function LoanDetailScreen() {
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const palette = usePalette();
+  const { showToast } = useToast();
   const {
     getLoanSummary,
     recordPayment,
@@ -105,6 +111,11 @@ export default function LoanDetailScreen() {
   const [newRateReason, setNewRateReason] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [lastReceipt, setLastReceipt] = useState<{
+    amountText: string;
+    subtitle: string;
+    shareText: string;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const hasReversibleEvent = summary
@@ -123,11 +134,12 @@ export default function LoanDetailScreen() {
 
   if (!summary) {
     return (
-      <View style={[styles.center, { backgroundColor: palette.background }]}>
-        <Text style={[styles.notFound, { color: palette.textMuted }]}>
-          Loan not found.
-        </Text>
-      </View>
+      <NotFoundCard
+        title="Loan Not Found"
+        description="We couldn't find this loan record. It may have been removed or is unavailable."
+        primaryLabel="Back to Dashboard"
+        onPrimary={() => router.replace('/(tabs)')}
+      />
     );
   }
 
@@ -188,6 +200,8 @@ export default function LoanDetailScreen() {
     }
   };
 
+  const liveDuplicateRef = findDuplicateReference(referenceNo, events);
+
   const commitPayment = async (interestPaise: bigint, principalPaise: bigint) => {
     try {
       setSaving(true);
@@ -200,6 +214,18 @@ export default function LoanDetailScreen() {
         principalPaise,
         feePaise: 0n,
         unallocatedCreditPaise: 0n,
+      });
+      const totalText = formatINR(interestPaise + principalPaise);
+      const splitLabel = `Principal ${formatINR(principalPaise)} · Interest ${formatINR(interestPaise)} via ${paymentMethod}`;
+      setLastReceipt({
+        amountText: totalText,
+        subtitle: splitLabel,
+        shareText: `BaddiVyaapaar Payment Receipt\nPerson: ${person.name}\nDate: ${paymentDate}\nAmount: ${totalText}\nBreakdown: ${splitLabel}`,
+      });
+      showToast({
+        tone: 'success',
+        title: 'Payment Recorded',
+        subtitle: `${totalText} saved via ${paymentMethod}.`,
       });
       setInterestInput('');
       setPrincipalInput('');
@@ -673,6 +699,21 @@ export default function LoanDetailScreen() {
             onChangeText={setReferenceNo}
             placeholder="Optional bank or UPI reference"
           />
+          {liveDuplicateRef ? (
+            <InlineBanner
+              tone="warning"
+              title="Duplicate UTR Detected"
+              message={`"${referenceNo.trim()}" was already used on ${liveDuplicateRef.effectiveDate}.`}
+            />
+          ) : null}
+          {lastReceipt ? (
+            <PaymentReceiptCard
+              amountText={lastReceipt.amountText}
+              subtitle={lastReceipt.subtitle}
+              shareText={lastReceipt.shareText}
+              onDismiss={() => setLastReceipt(null)}
+            />
+          ) : null}
           <Button
             label={saving ? 'Posting...' : 'Post Payment'}
             variant={isLent ? 'lent' : 'borrowed'}

@@ -15,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useColorScheme } from '@/components/useColorScheme';
-import { usePalette } from '@/components/ui';
+import { InlineBanner, usePalette, useToast } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
@@ -88,6 +88,8 @@ export default function AddLoanScreen() {
   const palette = usePalette();
   const isDark = scheme === 'dark';
   const { people, addLoan } = useLedger();
+  const { showToast } = useToast();
+  const [showPrecisionTip, setShowPrecisionTip] = useState(true);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [direction, setDirection] = useState<Direction>(
@@ -183,6 +185,13 @@ export default function AddLoanScreen() {
         paymentMethod,
         referenceNo: referenceNo.trim() || undefined,
         notes: notes.trim() || undefined,
+      });
+      showToast({
+        tone: 'success',
+        title: 'Loan Saved Successfully',
+        subtitle: `${formatINR(parsedAmountPaise)} for ${selectedPerson?.name ?? 'contact'} added to ${
+          direction === 'LENT' ? 'Money Lent' : 'Money Borrowed'
+        }.`,
       });
       router.replace(`/loan/${loan.id}`);
     } catch (err) {
@@ -683,6 +692,16 @@ export default function AddLoanScreen() {
                   style={[styles.utrInput, { color: palette.text }]}
                 />
               </View>
+
+              {showPrecisionTip && dayCountConvention === 'THIRTY_DAY_MONTH' ? (
+                <InlineBanner
+                  tone="info"
+                  title="Interest Tip"
+                  message="Switching to Actual / 365 gives higher precision for short-term loans."
+                  actionLabel="Got it"
+                  onAction={() => setShowPrecisionTip(false)}
+                />
+              ) : null}
             </ScrollView>
 
             {/* Pinned Step 2 Footer */}

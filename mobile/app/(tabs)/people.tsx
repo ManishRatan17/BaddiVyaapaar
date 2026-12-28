@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Button, Card, EmptyState, usePalette } from '@/components/ui';
+import { Button, Card, EmptyState, GhostPillNotice, usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { useLedger } from '@/src/state/LedgerContext';
@@ -47,13 +47,22 @@ export default function PeopleScreen() {
       </View>
 
       {filtered.length === 0 ? (
-        <EmptyState
-          glyph="☺"
-          title={people.length === 0 ? 'No people added yet' : 'No matching people'}
-          description="A person can be a borrower, a lender, or both. Separate obligations always stay crystal clear."
-          actionLabel="+ Add Person"
-          onAction={() => router.push('/add-person')}
-        />
+        people.length === 0 ? (
+          <EmptyState
+            glyph="☺"
+            title="No people added yet"
+            description="A person can be a borrower, a lender, or both. Separate obligations always stay crystal clear."
+            actionLabel="+ Add Person"
+            onAction={() => router.push('/add-person')}
+          />
+        ) : (
+          <GhostPillNotice
+            title="Person Not Found"
+            subtitle={`No contact matches "${search.trim()}"`}
+            actionLabel="+ Add Person"
+            onAction={() => router.push('/add-person')}
+          />
+        )
       ) : (
         <Card padded={false}>
           {filtered.map((person, idx) => {
