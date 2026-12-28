@@ -15,7 +15,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useColorScheme } from '@/components/useColorScheme';
-import { InlineBanner, usePalette, useToast } from '@/components/ui';
+import {
+  InlineBanner,
+  UnsavedChangesSheet,
+  usePalette,
+  useToast,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
@@ -90,6 +95,7 @@ export default function AddLoanScreen() {
   const { people, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showPrecisionTip, setShowPrecisionTip] = useState(true);
+  const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [direction, setDirection] = useState<Direction>(
@@ -143,6 +149,8 @@ export default function AddLoanScreen() {
   const handleBack = () => {
     if (step === 2) {
       setStep(1);
+    } else if (parsedAmountPaise > 0n || notes.trim().length > 0 || referenceNo.trim().length > 0) {
+      setShowUnsavedSheet(true);
     } else {
       router.back();
     }
@@ -733,6 +741,15 @@ export default function AddLoanScreen() {
           </>
         )}
       </KeyboardAvoidingView>
+      <UnsavedChangesSheet
+        visible={showUnsavedSheet}
+        message="You have entered loan details. Leave without saving?"
+        onDiscard={() => {
+          setShowUnsavedSheet(false);
+          router.back();
+        }}
+        onKeepEditing={() => setShowUnsavedSheet(false)}
+      />
     </SafeAreaView>
   );
 }

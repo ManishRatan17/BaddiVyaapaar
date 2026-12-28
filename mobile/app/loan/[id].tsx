@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialogModal,
   Field,
   InlineBanner,
   NotFoundCard,
@@ -116,6 +117,7 @@ export default function LoanDetailScreen() {
     subtitle: string;
     shareText: string;
   } | null>(null);
+  const [pendingReverseId, setPendingReverseId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const hasReversibleEvent = summary
@@ -396,31 +398,31 @@ export default function LoanDetailScreen() {
   };
 
   const handleReverse = (eventId: string) => {
-    Alert.alert(
-      'Reverse Transaction?',
-      'This posts an immutable reversal entry (never deletes history).',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reverse Entry',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await reversePayment({
-                loanId: loan.id,
-                eventId,
-                reason: 'Reversed by user',
-              });
-            } catch (err) {
-              Alert.alert(
-                'Could not reverse',
-                err instanceof Error ? err.message : 'Unexpected error'
-              );
-            }
-          },
-        },
-      ]
-    );
+    setPendingReverseId(eventId);
+  };
+
+  const executeReverse = async () => {
+    if (!pendingReverseId) return;
+    const eventId = pendingReverseId;
+    setPendingReverseId(null);
+    try {
+      await reversePayment({
+        loanId: loan.id,
+        eventId,
+        reason: 'Reversed by user',
+      });
+      showToast({
+        tone: 'success',
+        title: 'Transaction Reversed',
+        subtitle: 'An immutable reversal entry was posted to the ledger.',
+      });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Cannot Reverse',
+        subtitle: err instanceof Error ? err.message : 'Unexpected error',
+      });
+    }
   };
 
   return (
@@ -927,6 +929,17 @@ export default function LoanDetailScreen() {
           })
         )}
       </Card>
+
+      <ConfirmDialogModal
+        visible={pendingReverseId !== null}
+        title="Reverse Transaction?"
+        message="This posts an immutable reversal entry and preserves full audit history. This action cannot be undone."
+        cancelLabel="Keep Entry"
+        confirmLabel="Yes, Reverse"
+        tone="danger"
+        onCancel={() => setPendingReverseId(null)}
+        onConfirm={executeReverse}
+      />
     </ScrollView>
   );
 }

@@ -10,7 +10,11 @@ import {
 } from 'react-native';
 
 import { useColorScheme } from '@/components/useColorScheme';
-import { Card, usePalette } from '@/components/ui';
+import {
+  DashedEmptyCard,
+  OfflineRetryBanner,
+  usePalette,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
@@ -75,7 +79,7 @@ export default function HomeDashboardScreen() {
   const scheme = useColorScheme();
   const palette = usePalette();
   const isDark = scheme === 'dark';
-  const { ready, error, kpis, lentSummaries, borrowedSummaries } = useLedger();
+  const { ready, error, kpis, lentSummaries, borrowedSummaries, refresh } = useLedger();
 
   const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
@@ -241,17 +245,13 @@ export default function HomeDashboardScreen() {
         </View>
 
         {error ? (
-          <Card
-            elevated={false}
-            style={{
-              backgroundColor: palette.borrowedBg,
-              borderColor: palette.borrowed,
-              padding: Spacing.md,
-            }}>
-            <Text style={[styles.noticeText, { color: palette.borrowed }]}>
-              {error}
-            </Text>
-          </Card>
+          <OfflineRetryBanner
+            title="Offline / Local Notice"
+            message={error}
+            onRetry={() => {
+              refresh();
+            }}
+          />
         ) : null}
 
         {/* Overdue Strip (only shown when real overdue loans exist) */}
@@ -378,19 +378,32 @@ export default function HomeDashboardScreen() {
           </View>
 
           {activeList.length === 0 ? (
-            <View style={[styles.emptyRow, { borderTopColor: palette.border }]}>
-              <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-                {!ready
-                  ? 'Loading ledger...'
+            <DashedEmptyCard
+              title={
+                !ready
+                  ? 'Loading Ledger...'
                   : selectedMonth !== 'ALL'
-                    ? `No ${isLentSelected ? 'lent' : 'borrowed'} activity in ${formatMonthLabel(
-                        selectedMonth
-                      )}. Switch filter to All Time to see all loans.`
+                    ? `No Activity in ${formatMonthLabel(selectedMonth)}`
                     : isLentSelected
-                      ? 'No one owes you money yet. Tap "+ New Loan" below to record one.'
-                      : 'You have no borrowed loans recorded yet.'}
-              </Text>
-            </View>
+                      ? 'No Lent Loans Yet'
+                      : 'No Borrowed Loans Yet'
+              }
+              description={
+                selectedMonth !== 'ALL'
+                  ? 'Switch the month filter to All Time to view all recorded loans.'
+                  : isLentSelected
+                    ? 'Record your first lent loan to track principal, interest, and due dates.'
+                    : 'Keep track of money borrowed separately from money lent.'
+              }
+              actionLabel={
+                selectedMonth !== 'ALL' ? 'Show All Time' : '+ New Loan'
+              }
+              onAction={() =>
+                selectedMonth !== 'ALL'
+                  ? setSelectedMonth('ALL')
+                  : router.push(`/add-loan?direction=${selectedDirection}`)
+              }
+            />
           ) : (
             activeList.map((item) => {
               const latestRate = item.ratePeriods[item.ratePeriods.length - 1];
