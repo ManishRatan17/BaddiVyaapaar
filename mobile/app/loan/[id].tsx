@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -16,6 +16,7 @@ import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
 import {
   allocatePaymentWaterfall,
+  getReversalRemainingMs,
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
@@ -98,6 +99,21 @@ export default function LoanDetailScreen() {
   const [newRateReason, setNewRateReason] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasReversibleEvent = summary
+    ? summary.events.some(
+        (e) =>
+          (e.type === 'REPAYMENT' || e.type === 'DISBURSEMENT') &&
+          getReversalRemainingMs(e.recordedAtUtc, nowMs) > 0
+      )
+    : false;
+
+  useEffect(() => {
+    if (!hasReversibleEvent) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasReversibleEvent]);
 
   if (!summary) {
     return (
@@ -696,8 +712,14 @@ export default function LoanDetailScreen() {
           orderedEvents.map((ev, idx) => {
             const isReversed = reversedIds.has(ev.id);
             const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
+            const remainingMs = getReversalRemainingMs(ev.recordedAtUtc, nowMs);
             const canReverse =
-              (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') && !isReversed;
+              (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') &&
+              !isReversed &&
+              remainingMs > 0;
+            const remainingSecs = Math.ceil(remainingMs / 1000);
+            const mins = Math.floor(remainingSecs / 60);
+            const secs = String(remainingSecs % 60).padStart(2, '0');
 
             const tone =
               ev.type === 'REVERSAL' || isReversed
@@ -757,7 +779,7 @@ export default function LoanDetailScreen() {
 
                 {canReverse ? (
                   <Button
-                    label="Reverse"
+                    label={`Reverse (${mins}:${secs})`}
                     variant="danger"
                     compact
                     onPress={() => handleReverse(ev.id)}

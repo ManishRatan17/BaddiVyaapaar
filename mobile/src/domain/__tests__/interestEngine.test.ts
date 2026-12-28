@@ -8,7 +8,10 @@ import {
 } from '../dates.ts';
 import {
   allocatePaymentWaterfall,
+  canReverseEvent,
   computeLoanPosition,
+  getReversalRemainingMs,
+  REVERSAL_WINDOW_MS,
   validateRepaymentAgainstPosition,
 } from '../interestEngine.ts';
 import {
@@ -387,5 +390,21 @@ describe('interest engine — Section 11 critical test cases', () => {
       feePaise: 0n,
     });
     assert.equal(zeroPay.ok, false);
+  });
+
+  it('allows reversals only within the strict 2-minute window', () => {
+    const recordedAt = '2026-12-28T09:00:00.000Z';
+    const t0 = Date.parse(recordedAt);
+
+    assert.equal(REVERSAL_WINDOW_MS, 120_000);
+    assert.equal(canReverseEvent(recordedAt, t0), true);
+    assert.equal(canReverseEvent(recordedAt, t0 + 119_999), true);
+    assert.equal(getReversalRemainingMs(recordedAt, t0 + 60_000), 60_000);
+
+    // At exactly 2:00 and after -> strictly blocked
+    assert.equal(canReverseEvent(recordedAt, t0 + 120_000), false);
+    assert.equal(canReverseEvent(recordedAt, t0 + 180_000), false);
+    assert.equal(getReversalRemainingMs(recordedAt, t0 + 180_000), 0);
+    assert.equal(canReverseEvent(undefined, t0), false);
   });
 });

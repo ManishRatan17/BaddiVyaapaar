@@ -284,7 +284,30 @@ describe('SQLite ledger schema & repositories', () => {
       })
     );
 
-    // 4. Soft delete hides person from default list, preserves row, bumps version
+    // 4. Reversal after 2-minute window MUST be rejected
+    await repos.ledger.postTransaction({
+      id: 'ev-old-pay',
+      idempotencyKey: 'idem-old-pay',
+      type: 'REPAYMENT',
+      effectiveDate: '2026-01-25',
+      allocations: [
+        { id: 'a-old', loanId: 'l-1', accountId: 'acc-upi', component: 'PRINCIPAL', amountPaise: rupeesToPaise('1000') },
+      ],
+    });
+    await assert.rejects(
+      () =>
+        repos.ledger.reverseTransaction({
+          reversalId: 'ev-late-rev',
+          idempotencyKey: 'idem-late-rev',
+          reversesEventId: 'ev-old-pay',
+          effectiveDate: '2026-01-25',
+          reason: 'Too late',
+          nowMs: Date.now() + 2 * 60 * 1000 + 1000,
+        }),
+      /2 minutes/
+    );
+
+    // 5. Soft delete hides person from default list, preserves row, bumps version
     await repos.people.softDelete('p-1');
     const activePeople = await repos.people.list();
     assert.equal(activePeople.length, 0);

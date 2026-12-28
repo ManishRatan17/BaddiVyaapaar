@@ -470,3 +470,27 @@ export function validateRepaymentAgainstPosition(
     remainingAfterPaymentPaise: maxPayablePaise - totalPaymentPaise,
   };
 }
+
+/** Strict 2-minute window allowed for reversing a newly recorded transaction. */
+export const REVERSAL_WINDOW_MS = 2 * 60 * 1000;
+
+/** Remaining reversal time in ms (0 if expired or timestamp missing/invalid). */
+export function getReversalRemainingMs(
+  recordedAtUtc: string | undefined,
+  nowMs = Date.now()
+): number {
+  if (!recordedAtUtc) return 0;
+  const recordedMs = Date.parse(recordedAtUtc);
+  if (Number.isNaN(recordedMs)) return 0;
+  const elapsed = nowMs - recordedMs;
+  if (elapsed < 0) return REVERSAL_WINDOW_MS;
+  return Math.max(0, REVERSAL_WINDOW_MS - elapsed);
+}
+
+/** Returns true only within 2 minutes of when the transaction was recorded. */
+export function canReverseEvent(
+  recordedAtUtc: string | undefined,
+  nowMs = Date.now()
+): boolean {
+  return getReversalRemainingMs(recordedAtUtc, nowMs) > 0;
+}

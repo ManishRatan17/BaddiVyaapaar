@@ -1,3 +1,4 @@
+import { canReverseEvent } from '../domain/interestEngine.ts';
 import type {
   LedgerAllocation,
   LedgerEvent,
@@ -493,7 +494,24 @@ export function createRepositories(db: SqlExecutor) {
       reversesEventId: string;
       effectiveDate: string;
       reason: string;
+      nowMs?: number;
     }): Promise<{ posted: boolean; eventId: string }> {
+      const target = await db.get<{ id: string; recorded_at_utc: string; event_type: string }>(
+        'SELECT id, recorded_at_utc, event_type FROM transactions WHERE id = ?;',
+        [params.reversesEventId]
+      );
+      if (!target) {
+        throw new Error('Transaction to reverse was not found.');
+      }
+      if (target.event_type === 'REVERSAL') {
+        throw new Error('A reversal entry cannot be reversed.');
+      }
+      if (!canReverseEvent(target.recorded_at_utc, params.nowMs)) {
+        throw new Error(
+          'Reversal window expired. Transactions can only be reversed within 2 minutes of recording.'
+        );
+      }
+
       return this.postTransaction({
         id: params.reversalId,
         idempotencyKey: params.idempotencyKey,
