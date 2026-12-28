@@ -136,7 +136,7 @@ export default function HomeDashboardScreen() {
         {[
           { label: 'Lend', glyph: '↗', color: palette.lent, bg: palette.lentBg, href: '/add-loan?direction=LENT' as const },
           { label: 'Borrow', glyph: '↙', color: palette.borrowed, bg: palette.borrowedBg, href: '/add-loan?direction=BORROWED' as const },
-          { label: 'Person', glyph: '+', color: palette.info, bg: palette.infoBg, href: '/add-person' as const },
+          { label: 'History', glyph: '≡', color: palette.info, bg: palette.infoBg, href: '/transactions' as const },
           { label: 'Voice', glyph: '◉', color: palette.textSecondary, bg: palette.surfaceSubtle, href: '/voice-draft' as const },
         ].map((action) => (
           <Pressable

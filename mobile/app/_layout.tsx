@@ -62,6 +62,7 @@ function RootLayoutNav() {
             options={{ title: 'Voice Entry (Draft)' }}
           />
           <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
+          <Stack.Screen name="transactions" options={{ title: 'Transaction Log' }} />
         </Stack>
       </ThemeProvider>
     </LedgerProvider>

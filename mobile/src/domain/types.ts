@@ -81,6 +81,8 @@ export interface LedgerEvent {
   id: string;
   type: EventType;
   effectiveDate: LocalDate;
+  /** Optional UTC timestamp when the entry was recorded (used in detailed transaction log). */
+  recordedAtUtc?: string;
   /** Optional reference to the event being reversed (immutable ledger rule). */
   reversesEventId?: string;
   paymentMethod?: PaymentMethod;

@@ -127,6 +127,7 @@ interface TransactionRow {
   id: string;
   event_type: LedgerEvent['type'];
   effective_date: string;
+  recorded_at_utc: string;
   reverses_event_id: string | null;
   payment_method: LedgerEvent['paymentMethod'] | null;
   reference_no: string | null;
@@ -506,8 +507,8 @@ export function createRepositories(db: SqlExecutor) {
 
     async listEventsForLoan(loanId: string): Promise<LedgerEvent[]> {
       const txRows = await db.all<TransactionRow>(
-        `SELECT DISTINCT t.id, t.event_type, t.effective_date, t.reverses_event_id,
-                t.payment_method, t.reference_no, t.note
+        `SELECT DISTINCT t.id, t.event_type, t.effective_date, t.recorded_at_utc,
+                t.reverses_event_id, t.payment_method, t.reference_no, t.note
          FROM transactions t
          LEFT JOIN transaction_allocations a ON a.transaction_id = t.id
          WHERE a.loan_id = ?
@@ -542,6 +543,7 @@ export function createRepositories(db: SqlExecutor) {
         id: row.id,
         type: row.event_type,
         effectiveDate: row.effective_date,
+        recordedAtUtc: row.recorded_at_utc,
         reversesEventId: row.reverses_event_id ?? undefined,
         paymentMethod: row.payment_method ?? undefined,
         referenceNo: row.reference_no ?? undefined,

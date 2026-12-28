@@ -5,7 +5,10 @@ import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
 import { runMigrations } from '@/src/db/migrate';
 import { createRepositories } from '@/src/db/repositories';
 import type { LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
-import { computeLoanPosition } from '@/src/domain/interestEngine';
+import {
+  computeLoanPosition,
+  validateRepaymentAgainstPosition,
+} from '@/src/domain/interestEngine';
 import type {
   DayCountConvention,
   Direction,
@@ -258,6 +261,26 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     async (input: RecordPaymentFormInput) => {
       if (!executorRef.current) throw new Error('Database not ready.');
       const repos = createRepositories(executorRef.current);
+
+      // Strictly enforce repayment cannot exceed outstanding principal + unpaid accrued interest + unpaid fees
+      const [terms, existingEvents] = await Promise.all([
+        repos.loans.getTerms(input.loanId),
+        repos.ledger.listEventsForLoan(input.loanId),
+      ]);
+      if (!terms) {
+        throw new Error('Loan not found.');
+      }
+      const positionAsOf = computeLoanPosition(terms, existingEvents, input.effectiveDate);
+      const validation = validateRepaymentAgainstPosition(positionAsOf, {
+        principalPaise: input.principalPaise,
+        interestPaise: input.interestPaise,
+        feePaise: input.feePaise,
+        unallocatedCreditPaise: input.unallocatedCreditPaise,
+      });
+      if (!validation.ok) {
+        throw new Error(validation.error);
+      }
+
       const eventId = makeId('tx');
       const allocations = [];
 
@@ -328,6 +351,26 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Top-up principal must be greater than ₹0.');
       }
       const repos = createRepositories(executorRef.current);
+
+      // Strictly enforce repayment cannot exceed outstanding principal + unpaid accrued interest + unpaid fees
+      const [terms, existingEvents] = await Promise.all([
+        repos.loans.getTerms(input.loanId),
+        repos.ledger.listEventsForLoan(input.loanId),
+      ]);
+      if (!terms) {
+        throw new Error('Loan not found.');
+      }
+      const positionAsOf = computeLoanPosition(terms, existingEvents, input.effectiveDate);
+      const validation = validateRepaymentAgainstPosition(positionAsOf, {
+        principalPaise: input.principalPaise,
+        interestPaise: input.interestPaise,
+        feePaise: input.feePaise,
+        unallocatedCreditPaise: input.unallocatedCreditPaise,
+      });
+      if (!validation.ok) {
+        throw new Error(validation.error);
+      }
+
       const eventId = makeId('tx');
       await repos.ledger.postTransaction({
         id: eventId,

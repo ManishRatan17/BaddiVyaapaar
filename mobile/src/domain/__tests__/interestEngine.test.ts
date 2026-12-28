@@ -9,6 +9,7 @@ import {
 import {
   allocatePaymentWaterfall,
   computeLoanPosition,
+  validateRepaymentAgainstPosition,
 } from '../interestEngine.ts';
 import {
   amountToWordsINR,
@@ -326,5 +327,65 @@ describe('interest engine — Section 11 critical test cases', () => {
     assert.equal(result.interestPaise, rupeesToPaise('1000'));
     assert.equal(result.principalPaise, rupeesToPaise('10000'));
     assert.equal(result.unallocatedCreditPaise, rupeesToPaise('1300'));
+  });
+
+  it('strictly blocks overpayments while allowing exact and partial repayments', () => {
+    const terms: LoanTerms = {
+      id: 'loan-cap',
+      direction: 'BORROWED',
+      currency: 'INR',
+      agreedPrincipalPaise: rupeesToPaise('10'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'THIRTY_DAY_MONTH',
+      includeStartDate: true,
+      ratePeriods: [
+        { effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('0'), ratePeriod: 'MONTHLY' },
+      ],
+    };
+    const events: LedgerEvent[] = [
+      {
+        id: 'e1',
+        type: 'DISBURSEMENT',
+        effectiveDate: '2026-01-01',
+        allocations: [{ loanId: 'loan-cap', component: 'PRINCIPAL', amountPaise: rupeesToPaise('10') }],
+      },
+    ];
+    const pos = computeLoanPosition(terms, events, '2026-01-10');
+
+    // Repaying ₹11 on ₹10 borrowed MUST be blocked
+    const overpay = validateRepaymentAgainstPosition(pos, {
+      principalPaise: rupeesToPaise('11'),
+      interestPaise: 0n,
+      feePaise: 0n,
+    });
+    assert.equal(overpay.ok, false);
+    assert.equal(overpay.maxPayablePaise, rupeesToPaise('10'));
+
+    // Partial repayment of ₹4 MUST be allowed
+    const partial = validateRepaymentAgainstPosition(pos, {
+      principalPaise: rupeesToPaise('4'),
+      interestPaise: 0n,
+      feePaise: 0n,
+    });
+    assert.equal(partial.ok, true);
+    if (partial.ok) {
+      assert.equal(partial.remainingAfterPaymentPaise, rupeesToPaise('6'));
+    }
+
+    // Interest repayment exceeding ₹0 unpaid interest MUST be blocked
+    const badInterest = validateRepaymentAgainstPosition(pos, {
+      principalPaise: 0n,
+      interestPaise: rupeesToPaise('1'),
+      feePaise: 0n,
+    });
+    assert.equal(badInterest.ok, false);
+
+    // Zero repayment MUST be blocked
+    const zeroPay = validateRepaymentAgainstPosition(pos, {
+      principalPaise: 0n,
+      interestPaise: 0n,
+      feePaise: 0n,
+    });
+    assert.equal(zeroPay.ok, false);
   });
 });

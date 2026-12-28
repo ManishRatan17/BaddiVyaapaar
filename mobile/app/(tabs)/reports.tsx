@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
@@ -13,15 +14,19 @@ import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import {
   buildLedgerReport,
+  buildPeriodAnalytics,
   formatShareableSummary,
   generateLedgerCsv,
+  type AnalyticsGranularity,
 } from '@/src/domain/reports';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function ReportsScreen() {
+  const router = useRouter();
   const palette = usePalette();
   const { lentSummaries, borrowedSummaries, kpis } = useLedger();
   const [fyFilter, setFyFilter] = useState<string>('ALL');
+  const [granularity, setGranularity] = useState<AnalyticsGranularity>('MONTH');
 
   const reportLoans = useMemo(
     () =>
@@ -41,6 +46,11 @@ export default function ReportsScreen() {
     [reportLoans, fyFilter]
   );
 
+  const periodBuckets = useMemo(
+    () => buildPeriodAnalytics(reportLoans, granularity, fyFilter),
+    [reportLoans, granularity, fyFilter]
+  );
+
   const filterOptions = useMemo(
     () => [
       { value: 'ALL', label: 'All Time' },
@@ -52,14 +62,25 @@ export default function ReportsScreen() {
     [report.availableFys]
   );
 
-  const maxBarPaise = useMemo(() => {
+  const maxInterestPaise = useMemo(() => {
     let max = 1n;
-    for (const m of report.monthly) {
-      if (m.interestCollectedPaise > max) max = m.interestCollectedPaise;
-      if (m.interestPaidPaise > max) max = m.interestPaidPaise;
+    for (const b of periodBuckets) {
+      if (b.interestEarnedPaise > max) max = b.interestEarnedPaise;
+      if (b.interestPaidPaise > max) max = b.interestPaidPaise;
     }
     return max;
-  }, [report.monthly]);
+  }, [periodBuckets]);
+
+  const maxPrincipalPaise = useMemo(() => {
+    let max = 1n;
+    for (const b of periodBuckets) {
+      if (b.moneyLentPaise > max) max = b.moneyLentPaise;
+      if (b.moneyBorrowedPaise > max) max = b.moneyBorrowedPaise;
+      if (b.principalRecoveredPaise > max) max = b.principalRecoveredPaise;
+      if (b.principalRepaidPaise > max) max = b.principalRepaidPaise;
+    }
+    return max;
+  }, [periodBuckets]);
 
   const handleShareSummary = async () => {
     try {
@@ -124,7 +145,7 @@ export default function ReportsScreen() {
 
         <View style={styles.kvRow}>
           <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Interest Collected
+            Interest Earned (Collected)
           </Text>
           <Text style={[styles.kvVal, { color: palette.lent }]}>
             {formatINR(report.interestCollectedPaise)}
@@ -140,7 +161,7 @@ export default function ReportsScreen() {
         </View>
         <View style={styles.kvRow}>
           <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Principal Lent / Recovered
+            Money Lent / Recovered
           </Text>
           <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.principalDisbursedPaise)} /{' '}
@@ -149,7 +170,7 @@ export default function ReportsScreen() {
         </View>
         <View style={styles.kvRow}>
           <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Principal Borrowed / Repaid
+            Money Borrowed / Repaid
           </Text>
           <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.principalBorrowedPaise)} /{' '}
@@ -158,42 +179,70 @@ export default function ReportsScreen() {
         </View>
       </Card>
 
-      {/* Accrual Basis */}
+      {/* Outstanding Balances */}
       <Card>
         <View style={styles.cardHeader}>
           <Text style={[styles.sectionTitle, { color: palette.text }]}>
-            Accrued Interest (Stock)
+            Outstanding Balances
           </Text>
-          <Badge label="Accrual" tone="neutral" />
+          <Badge label="Stock" tone="neutral" />
         </View>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Earned or owed over time — kept distinct from collected cash.
-        </Text>
         <View style={styles.kvRow}>
           <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Receivable (Unpaid)
+            Total Receivable (Lent)
           </Text>
           <Text style={[styles.kvVal, { color: palette.lent }]}>
+            {formatINR(report.outstandingReceivablePaise)}
+          </Text>
+        </View>
+        <View style={styles.kvRow}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
+            Total Payable (Borrowed)
+          </Text>
+          <Text style={[styles.kvVal, { color: palette.borrowed }]}>
+            {formatINR(report.outstandingPayablePaise)}
+          </Text>
+        </View>
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+        <View style={styles.kvRow}>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
+            Accrued Receivable (Unpaid)
+          </Text>
+          <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.accruedReceivablePaise)} ({formatINR(report.unpaidReceivableInterestPaise)})
           </Text>
         </View>
         <View style={styles.kvRow}>
           <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Payable (Unpaid)
+            Accrued Payable (Unpaid)
           </Text>
-          <Text style={[styles.kvVal, { color: palette.borrowed }]}>
+          <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.accruedPayablePaise)} ({formatINR(report.unpaidPayableInterestPaise)})
           </Text>
         </View>
       </Card>
 
-      {/* Monthly Chart */}
-      <SectionHeader title="Monthly Interest Trend" />
+      {/* Granularity Switcher */}
+      <SectionHeader title="Period Breakdown" />
+      <SegmentedControl
+        options={[
+          { value: 'WEEK', label: 'Weekly' },
+          { value: 'MONTH', label: 'Monthly' },
+          { value: 'YEAR', label: 'Yearly' },
+        ]}
+        value={granularity}
+        onChange={setGranularity}
+      />
+
+      {/* Interest Earned vs Paid Chart */}
       <Card>
+        <Text style={[styles.sectionTitle, { color: palette.text }]}>
+          Interest Earned vs Paid
+        </Text>
         <View style={styles.legend}>
           <View style={styles.legendItem}>
             <View style={[styles.dot, { backgroundColor: palette.lent }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Collected</Text>
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Earned</Text>
           </View>
           <View style={styles.legendItem}>
             <View style={[styles.dot, { backgroundColor: palette.borrowed }]} />
@@ -201,29 +250,29 @@ export default function ReportsScreen() {
           </View>
         </View>
 
-        {report.monthly.length === 0 ? (
+        {periodBuckets.length === 0 ? (
           <Text style={[styles.meta, { color: palette.textMuted, paddingVertical: 8 }]}>
-            No interest payments recorded in this period yet.
+            No activity recorded in this period yet.
           </Text>
         ) : (
-          report.monthly.map((m) => {
-            const collectedPct = Number((m.interestCollectedPaise * 100n) / maxBarPaise);
-            const paidPct = Number((m.interestPaidPaise * 100n) / maxBarPaise);
+          periodBuckets.map((b) => {
+            const earnedPct = Number((b.interestEarnedPaise * 100n) / maxInterestPaise);
+            const paidPct = Number((b.interestPaidPaise * 100n) / maxInterestPaise);
             return (
-              <View key={m.month} style={styles.barBlock}>
-                <Text style={[styles.barMonth, { color: palette.text }]}>{m.month}</Text>
+              <View key={`int-${b.key}`} style={styles.barBlock}>
+                <Text style={[styles.barMonth, { color: palette.text }]}>{b.label}</Text>
                 <View style={styles.barTrackRow}>
                   <View
                     style={[
                       styles.barFill,
                       {
-                        width: `${Math.max(collectedPct, m.interestCollectedPaise > 0n ? 6 : 0)}%`,
+                        width: `${Math.max(earnedPct, b.interestEarnedPaise > 0n ? 6 : 0)}%`,
                         backgroundColor: palette.lent,
                       },
                     ]}
                   />
                   <Text style={[styles.barAmount, { color: palette.lent }]}>
-                    {formatINR(m.interestCollectedPaise)}
+                    {formatINR(b.interestEarnedPaise)}
                   </Text>
                 </View>
                 <View style={styles.barTrackRow}>
@@ -231,13 +280,13 @@ export default function ReportsScreen() {
                     style={[
                       styles.barFill,
                       {
-                        width: `${Math.max(paidPct, m.interestPaidPaise > 0n ? 6 : 0)}%`,
+                        width: `${Math.max(paidPct, b.interestPaidPaise > 0n ? 6 : 0)}%`,
                         backgroundColor: palette.borrowed,
                       },
                     ]}
                   />
                   <Text style={[styles.barAmount, { color: palette.borrowed }]}>
-                    {formatINR(m.interestPaidPaise)}
+                    {formatINR(b.interestPaidPaise)}
                   </Text>
                 </View>
               </View>
@@ -246,13 +295,91 @@ export default function ReportsScreen() {
         )}
       </Card>
 
-      {/* Export Buttons */}
+      {/* Principal Flow Chart */}
+      <Card>
+        <Text style={[styles.sectionTitle, { color: palette.text }]}>
+          Principal Flows
+        </Text>
+        <View style={styles.legend}>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: palette.lent }]} />
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Lent</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: palette.info }]} />
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Recovered</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: palette.borrowed }]} />
+            <Text style={[styles.meta, { color: palette.textMuted }]}>Borrowed</Text>
+          </View>
+        </View>
+
+        {periodBuckets.length === 0 ? (
+          <Text style={[styles.meta, { color: palette.textMuted, paddingVertical: 8 }]}>
+            No principal movements recorded in this period yet.
+          </Text>
+        ) : (
+          periodBuckets.map((b) => {
+            const lentPct = Number((b.moneyLentPaise * 100n) / maxPrincipalPaise);
+            const recPct = Number((b.principalRecoveredPaise * 100n) / maxPrincipalPaise);
+            const borPct = Number((b.moneyBorrowedPaise * 100n) / maxPrincipalPaise);
+            return (
+              <View key={`prin-${b.key}`} style={styles.barBlock}>
+                <Text style={[styles.barMonth, { color: palette.text }]}>{b.label}</Text>
+                {b.moneyLentPaise > 0n ? (
+                  <View style={styles.barTrackRow}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${Math.max(lentPct, 6)}%`, backgroundColor: palette.lent },
+                      ]}
+                    />
+                    <Text style={[styles.barAmount, { color: palette.lent }]}>
+                      Lent {formatINR(b.moneyLentPaise)}
+                    </Text>
+                  </View>
+                ) : null}
+                {b.principalRecoveredPaise > 0n ? (
+                  <View style={styles.barTrackRow}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${Math.max(recPct, 6)}%`, backgroundColor: palette.info },
+                      ]}
+                    />
+                    <Text style={[styles.barAmount, { color: palette.info }]}>
+                      Rec. {formatINR(b.principalRecoveredPaise)}
+                    </Text>
+                  </View>
+                ) : null}
+                {b.moneyBorrowedPaise > 0n ? (
+                  <View style={styles.barTrackRow}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${Math.max(borPct, 6)}%`, backgroundColor: palette.borrowed },
+                      ]}
+                    />
+                    <Text style={[styles.barAmount, { color: palette.borrowed }]}>
+                      Borr. {formatINR(b.moneyBorrowedPaise)}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })
+        )}
+      </Card>
+
+      {/* Actions */}
+      <Button
+        label="View Full Transaction Log"
+        variant="soft"
+        onPress={() => router.push('/transactions')}
+      />
       <View style={styles.exportRow}>
-        <Button
-          label="Share Summary"
-          onPress={handleShareSummary}
-          style={{ flex: 1 }}
-        />
+        <Button label="Share Summary" onPress={handleShareSummary} style={{ flex: 1 }} />
         <Button
           label="Export CSV"
           variant="outline"
@@ -290,16 +417,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   kvLabel: { fontSize: 13, flexShrink: 1 },
-  kvVal: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'], textAlign: 'right', flexShrink: 1 },
-  kvValDark: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], textAlign: 'right', flexShrink: 1 },
+  kvVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  kvValDark: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
+    flexShrink: 1,
+  },
   meta: { fontSize: 12, lineHeight: 17 },
-  legend: { flexDirection: 'row', gap: 16, marginBottom: 4 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 4 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   barBlock: { gap: 5, marginTop: 6 },
   barMonth: { fontSize: 12, fontWeight: '700' },
   barTrackRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  barFill: { height: 10, borderRadius: 5 },
-  barAmount: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  exportRow: { flexDirection: 'row', gap: Spacing.md, marginTop: 4 },
+  barFill: { height: 10, borderRadius: 5, maxWidth: '58%' },
+  barAmount: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'], flexShrink: 1 },
+  exportRow: { flexDirection: 'row', gap: Spacing.md, marginTop: 2 },
 });

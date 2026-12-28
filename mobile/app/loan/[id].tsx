@@ -13,7 +13,10 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
-import { allocatePaymentWaterfall } from '@/src/domain/interestEngine';
+import {
+  allocatePaymentWaterfall,
+  validateRepaymentAgainstPosition,
+} from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import type { PaymentMethod, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
@@ -144,6 +147,16 @@ export default function LoanDetailScreen() {
       });
       setInterestInput((Number(split.interestPaise) / 100).toFixed(2));
       setPrincipalInput((Number(split.principalPaise) / 100).toFixed(2));
+      if (split.unallocatedCreditPaise > 0n) {
+        Alert.alert(
+          'Capped at amount due',
+          `Maximum payable is ${formatINR(
+            position.totalOutstandingPaise
+          )}. Entered amount exceeds total due by ${formatINR(
+            split.unallocatedCreditPaise
+          )}.`
+        );
+      }
     } catch (err) {
       Alert.alert(
         'Invalid amount',
@@ -157,6 +170,15 @@ export default function LoanDetailScreen() {
       parseLocalDate(paymentDate);
       const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
       const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
+      const validation = validateRepaymentAgainstPosition(position, {
+        principalPaise,
+        interestPaise,
+        feePaise: 0n,
+      });
+      if (!validation.ok) {
+        Alert.alert('Cannot post repayment', validation.error);
+        return;
+      }
       setSaving(true);
       await recordPayment({
         loanId: loan.id,
@@ -434,6 +456,10 @@ export default function LoanDetailScreen() {
 
       {actionTab === 'PAYMENT' ? (
         <Card style={styles.formCard}>
+          <Text style={[styles.helperText, { color: palette.textMuted }]}>
+            Max due today: <Text style={{ color: accent, fontWeight: '700' }}>{formatINR(position.totalOutstandingPaise)}</Text>
+            {' '}(Principal {formatINR(position.principalOutstandingPaise)} + Interest {formatINR(position.interestUnpaidPaise)}). Overpayments are blocked.
+          </Text>
           <View style={styles.inlineRow}>
             <View style={{ flex: 1 }}>
               <Field

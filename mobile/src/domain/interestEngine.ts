@@ -5,6 +5,7 @@ import {
   daysInYear,
   splitByCalendarYear,
 } from './dates.ts';
+import { formatINR } from './money.ts';
 import type {
   InterestSegment,
   LedgerEvent,
@@ -347,5 +348,125 @@ export function allocatePaymentWaterfall(
     interestPaise,
     principalPaise,
     unallocatedCreditPaise: remaining,
+  };
+}
+
+export interface RepaymentValidationInput {
+  principalPaise: Paise;
+  interestPaise: Paise;
+  feePaise: Paise;
+  unallocatedCreditPaise?: Paise;
+}
+
+export type RepaymentValidationResult =
+  | {
+      ok: true;
+      totalPaymentPaise: Paise;
+      maxPayablePaise: Paise;
+      remainingAfterPaymentPaise: Paise;
+    }
+  | {
+      ok: false;
+      error: string;
+      maxPayablePaise: Paise;
+    };
+
+/**
+ * Strictly validate a repayment against the loan's current outstanding balance.
+ * Prevents overpaying total due (principal + unpaid accrued interest + unpaid fees)
+ * or any individual component while allowing partial repayments cleanly.
+ */
+export function validateRepaymentAgainstPosition(
+  position: LoanPosition,
+  input: RepaymentValidationInput
+): RepaymentValidationResult {
+  const unpaidFeesPaise =
+    position.feesChargedPaise > position.feesPaidPaise
+      ? position.feesChargedPaise - position.feesPaidPaise
+      : 0n;
+
+  const maxPayablePaise =
+    position.principalOutstandingPaise +
+    position.interestUnpaidPaise +
+    unpaidFeesPaise;
+
+  const extraCredit = input.unallocatedCreditPaise ?? 0n;
+  if (
+    input.principalPaise < 0n ||
+    input.interestPaise < 0n ||
+    input.feePaise < 0n ||
+    extraCredit < 0n
+  ) {
+    return {
+      ok: false,
+      error: 'Repayment amounts cannot be negative.',
+      maxPayablePaise,
+    };
+  }
+
+  const totalPaymentPaise =
+    input.principalPaise + input.interestPaise + input.feePaise + extraCredit;
+
+  if (totalPaymentPaise <= 0n) {
+    return {
+      ok: false,
+      error: 'Enter a repayment amount greater than ₹0.',
+      maxPayablePaise,
+    };
+  }
+
+  if (maxPayablePaise === 0n) {
+    return {
+      ok: false,
+      error: 'This loan has ₹0 outstanding. No repayment is due.',
+      maxPayablePaise,
+    };
+  }
+
+  if (totalPaymentPaise > maxPayablePaise) {
+    return {
+      ok: false,
+      error: `Repayment of ${formatINR(totalPaymentPaise)} exceeds the total amount due (${formatINR(
+        maxPayablePaise
+      )}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.feePaise > unpaidFeesPaise) {
+    return {
+      ok: false,
+      error: `Fee repayment (${formatINR(input.feePaise)}) exceeds unpaid fees (${formatINR(
+        unpaidFeesPaise
+      )}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.interestPaise > position.interestUnpaidPaise) {
+    return {
+      ok: false,
+      error: `Interest repayment (${formatINR(
+        input.interestPaise
+      )}) exceeds unpaid accrued interest (${formatINR(position.interestUnpaidPaise)}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.principalPaise > position.principalOutstandingPaise) {
+    return {
+      ok: false,
+      error: `Principal repayment (${formatINR(
+        input.principalPaise
+      )}) exceeds outstanding principal (${formatINR(position.principalOutstandingPaise)}).`,
+      maxPayablePaise,
+    };
+  }
+
+  return {
+    ok: true,
+    totalPaymentPaise,
+    maxPayablePaise,
+    remainingAfterPaymentPaise: maxPayablePaise - totalPaymentPaise,
   };
 }

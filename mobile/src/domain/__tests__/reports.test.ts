@@ -5,8 +5,11 @@ import { computeLoanPosition } from '../interestEngine.ts';
 import { percentToRatePpm, rupeesToPaise } from '../money.ts';
 import {
   buildLedgerReport,
+  buildPeriodAnalytics,
+  buildTransactionLog,
   formatShareableSummary,
   generateLedgerCsv,
+  getIsoWeekKey,
 } from '../reports.ts';
 import type { LedgerEvent, LoanTerms } from '../types.ts';
 
@@ -124,5 +127,34 @@ describe('reports & CSV export engine', () => {
     const summary = formatShareableSummary(buildLedgerReport(loans, 'ALL'), '2026-05-01');
     assert.ok(summary.includes('Net Interest Cash Flow: ₹700'));
     assert.ok(summary.includes('Accrual Basis'));
+  });
+
+  it('computes weekly, monthly, and yearly analytics and builds searchable transaction log', () => {
+    const loans = makeSampleLoans();
+
+    const weekly = buildPeriodAnalytics(loans, 'WEEK', 'ALL');
+    assert.equal(weekly.length >= 2, true);
+    assert.equal(getIsoWeekKey('2026-01-01'), '2026-W01');
+
+    const monthly = buildPeriodAnalytics(loans, 'MONTH', 'ALL');
+    assert.equal(monthly.length, 3);
+    assert.equal(monthly[0].moneyLentPaise, rupeesToPaise('50000'));
+    assert.equal(monthly[0].interestEarnedPaise, rupeesToPaise('1000'));
+
+    const yearly = buildPeriodAnalytics(loans, 'YEAR', 'ALL');
+    assert.equal(yearly.length, 1);
+    assert.equal(yearly[0].key, '2026');
+    assert.equal(yearly[0].moneyBorrowedPaise, rupeesToPaise('20000'));
+    assert.equal(yearly[0].interestPaidPaise, rupeesToPaise('300'));
+
+    const searchUpi = buildTransactionLog(loans, { search: 'upi', filter: 'ALL' });
+    assert.equal(searchUpi.length, 2);
+    assert.equal(searchUpi[0].principalPaise, rupeesToPaise('10000'));
+    assert.equal(searchUpi[0].interestPaise, rupeesToPaise('1000'));
+    assert.equal(searchUpi[0].totalAmountPaise, rupeesToPaise('11000'));
+
+    const borrowedOnly = buildTransactionLog(loans, { filter: 'BORROWED' });
+    assert.equal(borrowedOnly.length, 2);
+    assert.equal(borrowedOnly[0].personName, 'Suresh, Verma');
   });
 });
