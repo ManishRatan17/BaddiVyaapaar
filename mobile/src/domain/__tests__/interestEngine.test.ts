@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  assertNotFutureDate,
   daysInYear,
   getIndianFinancialYear,
   isLeapYear,
@@ -58,6 +59,15 @@ describe('date helpers', () => {
     assert.equal(daysInYear(2024), 366);
     assert.equal(getIndianFinancialYear('2026-03-31'), 'FY 2025-26');
     assert.equal(getIndianFinancialYear('2026-04-01'), 'FY 2026-27');
+  });
+
+  it('blocks future dates for money movements while allowing today and past dates', () => {
+    assert.doesNotThrow(() => assertNotFutureDate('2026-12-28', '2026-12-28', 'Disbursement date'));
+    assert.doesNotThrow(() => assertNotFutureDate('2026-01-01', '2026-12-28', 'Disbursement date'));
+    assert.throws(
+      () => assertNotFutureDate('2026-12-29', '2026-12-28', 'Disbursement date'),
+      /cannot be in the future/
+    );
   });
 });
 

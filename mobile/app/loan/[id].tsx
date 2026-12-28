@@ -13,7 +13,7 @@ import {
   usePalette,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import { parseLocalDate } from '@/src/domain/dates';
+import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import {
   allocatePaymentWaterfall,
   getReversalRemainingMs,
@@ -184,7 +184,7 @@ export default function LoanDetailScreen() {
 
   const handlePostPayment = async () => {
     try {
-      parseLocalDate(paymentDate);
+      assertNotFutureDate(paymentDate, getTodayLocalDate(), 'Payment date');
       const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
       const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
       const validation = validateRepaymentAgainstPosition(position, {
@@ -223,7 +223,7 @@ export default function LoanDetailScreen() {
 
   const handleTopUpPrincipal = async () => {
     try {
-      parseLocalDate(topUpDate);
+      assertNotFutureDate(topUpDate, getTodayLocalDate(), 'Principal top-up date');
       const amountPaise = rupeesToPaise(topUpAmount);
       setSaving(true);
       await addPrincipalTopUp({

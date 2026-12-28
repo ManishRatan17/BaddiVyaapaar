@@ -17,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/components/useColorScheme';
 import { usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import { parseLocalDate } from '@/src/domain/dates';
+import { assertNotFutureDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import type {
   DayCountConvention,
@@ -155,9 +155,12 @@ export default function AddLoanScreen() {
       return;
     }
     try {
-      parseLocalDate(startDate);
-    } catch {
-      Alert.alert('Invalid date', 'Please enter a valid date as YYYY-MM-DD.');
+      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+    } catch (err) {
+      Alert.alert(
+        'Invalid date',
+        err instanceof Error ? err.message : 'Please enter a valid date as YYYY-MM-DD.'
+      );
       setShowDateEditor(true);
       return;
     }
@@ -176,7 +179,7 @@ export default function AddLoanScreen() {
         return;
       }
       const ratePpm = percentToRatePpm(rate);
-      parseLocalDate(startDate);
+      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
 
       setSaving(true);
       const loan = await addLoan({

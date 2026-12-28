@@ -5,6 +5,7 @@ import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
 import { runMigrations } from '@/src/db/migrate';
 import { createRepositories } from '@/src/db/repositories';
 import type { LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
+import { assertNotFutureDate } from '@/src/domain/dates';
 import {
   computeLoanPosition,
   validateRepaymentAgainstPosition,
@@ -242,6 +243,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const addLoan = useCallback(
     async (input: AddLoanFormInput) => {
       if (!executorRef.current) throw new Error('Database not ready.');
+      assertNotFutureDate(input.startDate, getTodayLocalDate(), 'Disbursement date');
       const repos = createRepositories(executorRef.current);
       const loanId = makeId('loan');
       const eventId = makeId('tx');
@@ -276,6 +278,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const recordPayment = useCallback(
     async (input: RecordPaymentFormInput) => {
       if (!executorRef.current) throw new Error('Database not ready.');
+      assertNotFutureDate(input.effectiveDate, getTodayLocalDate(), 'Payment date');
       const repos = createRepositories(executorRef.current);
 
       // Strictly enforce repayment cannot exceed outstanding principal + unpaid accrued interest + unpaid fees
@@ -363,6 +366,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       note?: string;
     }) => {
       if (!executorRef.current) throw new Error('Database not ready.');
+      assertNotFutureDate(params.effectiveDate, getTodayLocalDate(), 'Principal top-up date');
       if (params.amountPaise <= 0n) {
         throw new Error('Top-up principal must be greater than ₹0.');
       }

@@ -63,6 +63,22 @@ export function compareLocalDate(a: LocalDate, b: LocalDate): number {
   return a < b ? -1 : 1;
 }
 
+/**
+ * Enforce that an actual money movement date (disbursement, top-up, repayment)
+ * is strictly valid and NOT in the future.
+ */
+export function assertNotFutureDate(
+  date: LocalDate,
+  today: LocalDate,
+  label = 'Date'
+): void {
+  parseLocalDate(date);
+  parseLocalDate(today);
+  if (compareLocalDate(date, today) > 0) {
+    throw new Error(`${label} (${date}) cannot be in the future. Today is ${today}.`);
+  }
+}
+
 export function addDays(date: LocalDate, deltaDays: number): LocalDate {
   const epochMs = toEpochDay(date) * 86_400_000 + deltaDays * 86_400_000;
   const d = new Date(epochMs);
