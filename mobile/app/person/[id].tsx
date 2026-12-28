@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Badge, Button, Card, SectionHeader, usePalette } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
@@ -17,7 +17,7 @@ export default function PersonDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const palette = usePalette();
-  const { people, lentSummaries, borrowedSummaries } = useLedger();
+  const { people, lentSummaries, borrowedSummaries, softDeletePerson } = useLedger();
 
   const person = people.find((p) => p.id === id);
 
@@ -28,6 +28,31 @@ export default function PersonDetailScreen() {
       </View>
     );
   }
+
+  const handleDeletePerson = () => {
+    Alert.alert(
+      'Delete Person?',
+      `${person.name} will be removed from your People list, while all loans, payments, interest history, and reports stay safely preserved.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Person',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await softDeletePerson(person.id);
+              router.back();
+            } catch (err) {
+              Alert.alert(
+                'Could not delete',
+                err instanceof Error ? err.message : 'Unexpected error'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const lentLoans = lentSummaries.filter((s) => s.person.id === person.id);
   const borrowedLoans = borrowedSummaries.filter((s) => s.person.id === person.id);
@@ -59,6 +84,12 @@ export default function PersonDetailScreen() {
               <Text style={[styles.meta, { color: palette.textMuted }]}>{person.phone}</Text>
             ) : null}
           </View>
+          <Button
+            label="Delete"
+            variant="danger"
+            compact
+            onPress={handleDeletePerson}
+          />
         </View>
         {person.address ? (
           <Text style={[styles.meta, { color: palette.textMuted }]}>

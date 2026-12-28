@@ -84,6 +84,7 @@ interface LedgerContextValue {
   kpis: DashboardKPIs;
   getLoanSummary: (loanId: string) => LoanSummary | undefined;
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
+  softDeletePerson: (personId: string) => Promise<void>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
   addPrincipalTopUp: (params: {
@@ -135,14 +136,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     const repos = createRepositories(executor);
     const asOfDate = getTodayLocalDate();
 
-    const [allPeople, lentLoans, borrowedLoans] = await Promise.all([
-      repos.people.list(),
+    // Load archived/soft-deleted people too so their financial records, loans, and reports stay intact.
+    const [allPeopleIncludingDeleted, lentLoans, borrowedLoans] = await Promise.all([
+      repos.people.list(undefined, true),
       repos.loans.listByDirection('LENT'),
       repos.loans.listByDirection('BORROWED'),
     ]);
 
     const peopleMap = new Map<string, PersonRecord>();
-    for (const p of allPeople) peopleMap.set(p.id, p);
+    for (const p of allPeopleIncludingDeleted) peopleMap.set(p.id, p);
+
+    const activePeople = allPeopleIncludingDeleted.filter(
+      (p) => !p.archived && !p.deletedAtUtc
+    );
 
     const allLoans = [...lentLoans, ...borrowedLoans];
     const nextSummaries: LoanSummary[] = [];
@@ -165,7 +171,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    setPeople(allPeople);
+    setPeople(activePeople);
     setSummaries(nextSummaries);
   }, []);
 
@@ -219,6 +225,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
       await loadAll(executorRef.current);
       return created;
+    },
+    [loadAll]
+  );
+
+  const softDeletePerson = useCallback(
+    async (personId: string) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const repos = createRepositories(executorRef.current);
+      await repos.people.softDelete(personId);
+      await loadAll(executorRef.current);
     },
     [loadAll]
   );
@@ -497,6 +513,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
@@ -514,6 +531,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
