@@ -4,6 +4,7 @@ export interface SyncPushResult {
   attempted: number;
   accepted: number;
   duplicates: number;
+  conflicts: number;
   failed: number;
 }
 
@@ -29,7 +30,7 @@ export async function pushPendingOutbox(params: {
   const pending = await params.outbox.listPending(params.batchSize ?? 50);
 
   if (pending.length === 0) {
-    return { attempted: 0, accepted: 0, duplicates: 0, failed: 0 };
+    return { attempted: 0, accepted: 0, duplicates: 0, conflicts: 0, failed: 0 };
   }
 
   const operations = pending.map((item) => ({
@@ -52,27 +53,43 @@ export async function pushPendingOutbox(params: {
 
     if (!response.ok) {
       await params.outbox.markFailed(pending.map((p) => p.id));
-      return { attempted: pending.length, accepted: 0, duplicates: 0, failed: pending.length };
+      return {
+        attempted: pending.length,
+        accepted: 0,
+        duplicates: 0,
+        conflicts: 0,
+        failed: pending.length,
+      };
     }
 
     const body = (await response.json()) as {
       acceptedIds: string[];
       duplicateIds: string[];
+      conflictIds?: string[];
       failedIds: string[];
     };
 
+    const conflictIds = body.conflictIds ?? [];
     const settledIds = [...body.acceptedIds, ...body.duplicateIds];
     if (settledIds.length > 0) await params.outbox.markSent(settledIds);
-    if (body.failedIds.length > 0) await params.outbox.markFailed(body.failedIds);
+    const retryOrReviewIds = [...body.failedIds, ...conflictIds];
+    if (retryOrReviewIds.length > 0) await params.outbox.markFailed(retryOrReviewIds);
 
     return {
       attempted: pending.length,
       accepted: body.acceptedIds.length,
       duplicates: body.duplicateIds.length,
+      conflicts: conflictIds.length,
       failed: body.failedIds.length,
     };
   } catch {
     await params.outbox.markFailed(pending.map((p) => p.id));
-    return { attempted: pending.length, accepted: 0, duplicates: 0, failed: pending.length };
+    return {
+      attempted: pending.length,
+      accepted: 0,
+      duplicates: 0,
+      conflicts: 0,
+      failed: pending.length,
+    };
   }
 }

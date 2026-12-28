@@ -128,4 +128,64 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'harden_ledger_integrity_and_sync',
+    sql: `
+      -- Soft delete + optimistic version tracking for conflict-safe sync
+      ALTER TABLE people ADD COLUMN deleted_at_utc TEXT;
+      ALTER TABLE people ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+
+      ALTER TABLE accounts ADD COLUMN deleted_at_utc TEXT;
+      ALTER TABLE accounts ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE accounts ADD COLUMN updated_at_utc TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z';
+
+      ALTER TABLE loans ADD COLUMN deleted_at_utc TEXT;
+      ALTER TABLE loans ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+
+      -- Transaction total header + backfill from existing allocations
+      ALTER TABLE transactions ADD COLUMN total_amount_paise INTEGER NOT NULL DEFAULT 0;
+
+      UPDATE transactions
+      SET total_amount_paise = COALESCE(
+        (
+          SELECT SUM(a.amount_paise)
+          FROM transaction_allocations a
+          WHERE a.transaction_id = transactions.id
+        ),
+        0
+      )
+      WHERE event_type <> 'REVERSAL';
+
+      -- Prevent duplicate reversals of the same event
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_unique_reversal
+        ON transactions(reverses_event_id)
+        WHERE reverses_event_id IS NOT NULL;
+
+      -- Prevent duplicate rate periods for the same loan and effective date
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_rate_periods_unique_loan_date
+        ON loan_rate_periods(loan_id, effective_from);
+
+      -- Performance indexes matching PostgreSQL schema
+      CREATE INDEX IF NOT EXISTS idx_tx_event_type_date
+        ON transactions(event_type, effective_date);
+      CREATE INDEX IF NOT EXISTS idx_allocations_loan_tx
+        ON transaction_allocations(loan_id, transaction_id);
+      CREATE INDEX IF NOT EXISTS idx_allocations_component_loan
+        ON transaction_allocations(component, loan_id);
+      CREATE INDEX IF NOT EXISTS idx_allocations_account
+        ON transaction_allocations(account_id)
+        WHERE account_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_loans_direction_status
+        ON loans(direction, status)
+        WHERE deleted_at_utc IS NULL;
+
+      CREATE TABLE IF NOT EXISTS sync_checkpoints (
+        device_id TEXT PRIMARY KEY NOT NULL,
+        last_pulled_at_utc TEXT,
+        last_server_cursor INTEGER NOT NULL DEFAULT 0,
+        updated_at_utc TEXT NOT NULL
+      );
+    `,
+  },
 ];

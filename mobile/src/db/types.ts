@@ -29,8 +29,31 @@ export interface PersonRecord {
   address: string | null;
   notes: string | null;
   archived: boolean;
+  deletedAtUtc: string | null;
+  version: number;
   createdAtUtc: string;
   updatedAtUtc: string;
+}
+
+export type AccountType = 'CASH' | 'BANK' | 'UPI' | 'WALLET';
+
+export interface AccountRecord {
+  id: string;
+  name: string;
+  type: AccountType;
+  openingBalancePaise: Paise;
+  archived: boolean;
+  deletedAtUtc: string | null;
+  version: number;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+export interface CreateAccountInput {
+  id: string;
+  name: string;
+  type: AccountType;
+  openingBalancePaise: Paise;
 }
 
 export interface CreatePersonInput {
@@ -54,6 +77,8 @@ export interface LoanRecord {
   startDate: LocalDate;
   maturityDate: LocalDate | null;
   notes: string | null;
+  deletedAtUtc: string | null;
+  version: number;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -94,6 +119,8 @@ export interface PostTransactionInput {
   note?: string;
   sourceDevice?: string;
   reversesEventId?: string;
+  /** Optional explicit total; when provided, MUST equal sum of allocations (0 for REVERSAL). */
+  totalAmountPaise?: Paise;
   allocations: Array<{
     id: string;
     loanId: string;
