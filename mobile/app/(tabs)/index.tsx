@@ -45,6 +45,8 @@ export default function HomeDashboardScreen() {
           <Badge label="Cash Basis" tone="info" />
         </View>
         <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
           style={[
             styles.heroAmount,
             {
@@ -93,7 +95,10 @@ export default function HomeDashboardScreen() {
           style={({ pressed }) => [styles.gridItem, pressed && { opacity: 0.85 }]}>
           <Card style={styles.summaryCard}>
             <Badge label={`Lent · ${kpis.lentCount}`} tone="lent" />
-            <Text style={[styles.cardAmount, { color: palette.text }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.cardAmount, { color: palette.text }]}>
               {formatINR(kpis.totalReceivablePaise)}
             </Text>
             <Text style={[styles.cardMeta, { color: palette.textMuted }]}>
@@ -110,7 +115,10 @@ export default function HomeDashboardScreen() {
           style={({ pressed }) => [styles.gridItem, pressed && { opacity: 0.85 }]}>
           <Card style={styles.summaryCard}>
             <Badge label={`Borrowed · ${kpis.borrowedCount}`} tone="borrowed" />
-            <Text style={[styles.cardAmount, { color: palette.text }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.cardAmount, { color: palette.text }]}>
               {formatINR(kpis.totalPayablePaise)}
             </Text>
             <Text style={[styles.cardMeta, { color: palette.textMuted }]}>

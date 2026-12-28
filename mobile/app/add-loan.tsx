@@ -138,10 +138,11 @@ export default function AddLoanScreen() {
         )}
 
         <Field
-          label="Principal Amount (₹) *"
+          label="Principal Amount *"
+          prefix="₹"
           value={amount}
           onChangeText={setAmount}
-          placeholder="e.g. 50000"
+          placeholder="50000"
           keyboardType="decimal-pad"
         />
 
@@ -158,7 +159,8 @@ export default function AddLoanScreen() {
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
             <Field
-              label="Rate (%)"
+              label="Rate"
+              suffix="%"
               value={rate}
               onChangeText={setRate}
               placeholder="2"

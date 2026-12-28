@@ -33,7 +33,10 @@ export default function BorrowedLoansScreen() {
       showsVerticalScrollIndicator={false}>
       <Card style={styles.heroCard}>
         <Badge label={`Payables · ${kpis.borrowedCount}`} tone="borrowed" />
-        <Text style={[styles.heroAmount, { color: palette.text }]}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[styles.heroAmount, { color: palette.text }]}>
           {formatINR(kpis.totalPayablePaise)}
         </Text>
         <View style={styles.heroMetaRow}>

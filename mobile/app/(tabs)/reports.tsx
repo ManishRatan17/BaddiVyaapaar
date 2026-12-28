@@ -106,6 +106,8 @@ export default function ReportsScreen() {
           <Badge label="Cash Basis" tone="info" />
         </View>
         <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
           style={[
             styles.heroAmount,
             {
@@ -287,9 +289,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  kvLabel: { fontSize: 13 },
-  kvVal: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  kvValDark: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  kvLabel: { fontSize: 13, flexShrink: 1 },
+  kvVal: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'], textAlign: 'right', flexShrink: 1 },
+  kvValDark: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], textAlign: 'right', flexShrink: 1 },
   meta: { fontSize: 12, lineHeight: 17 },
   legend: { flexDirection: 'row', gap: 16, marginBottom: 4 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },

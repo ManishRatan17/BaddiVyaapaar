@@ -26,7 +26,7 @@ export function SegmentedControl<T extends string>({
   const activeFg = accentColor ? '#FFFFFF' : palette.text;
 
   return (
-    <View style={[styles.track, { backgroundColor: palette.surfaceSubtle }]}>
+    <View style={[styles.track, { backgroundColor: palette.surfaceSubtle, borderColor: palette.border }]}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -67,14 +67,17 @@ export function SegmentedControl<T extends string>({
 
 const styles = StyleSheet.create({
   track: {
+    minHeight: 48,
     flexDirection: 'row',
+    alignItems: 'center',
     borderRadius: Radius.md,
+    borderWidth: 1,
     padding: 3,
     gap: 3,
   },
   option: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 40,
     borderRadius: Radius.sm + 1,
     alignItems: 'center',
     justifyContent: 'center',

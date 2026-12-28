@@ -75,13 +75,19 @@ export default function PersonDetailScreen() {
       <View style={styles.row}>
         <Card style={styles.statCard}>
           <Badge label={`Owes Me · ${lentLoans.length}`} tone="lent" />
-          <Text style={[styles.statAmount, { color: palette.lent }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.statAmount, { color: palette.lent }]}>
             {formatINR(totalLentDue)}
           </Text>
         </Card>
         <Card style={styles.statCard}>
           <Badge label={`I Owe · ${borrowedLoans.length}`} tone="borrowed" />
-          <Text style={[styles.statAmount, { color: palette.borrowed }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.statAmount, { color: palette.borrowed }]}>
             {formatINR(totalBorrowedDue)}
           </Text>
         </Card>

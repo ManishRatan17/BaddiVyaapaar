@@ -33,7 +33,10 @@ export default function LentLoansScreen() {
       showsVerticalScrollIndicator={false}>
       <Card style={styles.heroCard}>
         <Badge label={`Receivables · ${kpis.lentCount}`} tone="lent" />
-        <Text style={[styles.heroAmount, { color: palette.text }]}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[styles.heroAmount, { color: palette.text }]}>
           {formatINR(kpis.totalReceivablePaise)}
         </Text>
         <View style={styles.heroMetaRow}>
