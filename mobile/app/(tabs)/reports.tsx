@@ -1,14 +1,16 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import {
   Badge,
   Button,
   Card,
+  ExportErrorCard,
   SectionHeader,
   SegmentedControl,
   usePalette,
+  useToast,
 } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
@@ -24,9 +26,15 @@ import { useLedger } from '@/src/state/LedgerContext';
 export default function ReportsScreen() {
   const router = useRouter();
   const palette = usePalette();
+  const { showToast } = useToast();
   const { lentSummaries, borrowedSummaries, kpis } = useLedger();
   const [fyFilter, setFyFilter] = useState<string>('ALL');
   const [granularity, setGranularity] = useState<AnalyticsGranularity>('MONTH');
+  const [exportError, setExportError] = useState<{
+    title: string;
+    message: string;
+    code: string;
+  } | null>(null);
 
   const reportLoans = useMemo(
     () =>
@@ -83,21 +91,41 @@ export default function ReportsScreen() {
   }, [periodBuckets]);
 
   const handleShareSummary = async () => {
+    setExportError(null);
     try {
       await Share.share({ message: formatShareableSummary(report, kpis.asOfDate) });
+      showToast({
+        tone: 'success',
+        title: 'Summary Ready',
+        subtitle: 'Share sheet opened for your ledger summary.',
+      });
     } catch (err) {
-      Alert.alert('Could not share', err instanceof Error ? err.message : 'Unexpected error');
+      setExportError({
+        title: 'Unable to Share Summary',
+        message: err instanceof Error ? err.message : 'Unexpected error',
+        code: 'ERR_SHARE_SUMMARY',
+      });
     }
   };
 
   const handleShareCsv = async () => {
+    setExportError(null);
     try {
       await Share.share({
         title: `baddiyaapaar-${fyFilter}.csv`,
         message: generateLedgerCsv(reportLoans, fyFilter),
       });
+      showToast({
+        tone: 'success',
+        title: 'CSV Export Ready',
+        subtitle: `Exported statement for ${fyFilter === 'ALL' ? 'All Time' : fyFilter}.`,
+      });
     } catch (err) {
-      Alert.alert('Could not export CSV', err instanceof Error ? err.message : 'Unexpected error');
+      setExportError({
+        title: 'Unable to Export CSV',
+        message: err instanceof Error ? err.message : 'Unexpected error',
+        code: 'ERR_CSV_EXPORT',
+      });
     }
   };
 
@@ -373,6 +401,13 @@ export default function ReportsScreen() {
       </Card>
 
       {/* Actions */}
+      {exportError ? (
+        <ExportErrorCard
+          title={exportError.title}
+          message={exportError.message}
+          errorCode={exportError.code}
+        />
+      ) : null}
       <Button
         label="View Full Transaction Log"
         variant="soft"

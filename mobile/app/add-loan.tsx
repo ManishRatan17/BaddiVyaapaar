@@ -2,7 +2,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import {
+  ConfirmDialogModal,
   InlineBanner,
   UnsavedChangesSheet,
   usePalette,
@@ -96,6 +96,10 @@ export default function AddLoanScreen() {
   const { showToast } = useToast();
   const [showPrecisionTip, setShowPrecisionTip] = useState(true);
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
+  const [pendingLoanConfirm, setPendingLoanConfirm] = useState<{
+    message: string;
+    ratePpm: bigint;
+  } | null>(null);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [direction, setDirection] = useState<Direction>(
@@ -158,20 +162,29 @@ export default function AddLoanScreen() {
 
   const handleNext = () => {
     if (!effectivePersonId) {
-      Alert.alert('Select a person', 'Please choose or add a person first.');
+      showToast({
+        tone: 'warning',
+        title: 'Person Required',
+        subtitle: 'Please choose or add a person first.',
+      });
       return;
     }
     if (parsedAmountPaise <= 0n) {
-      Alert.alert('Enter an amount', 'Principal must be greater than ₹0.');
+      showToast({
+        tone: 'warning',
+        title: 'Amount Required',
+        subtitle: 'Principal must be greater than ₹0.',
+      });
       return;
     }
     try {
       assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
     } catch (err) {
-      Alert.alert(
-        'Invalid date',
-        err instanceof Error ? err.message : 'Please enter a valid date as YYYY-MM-DD.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Invalid Date',
+        subtitle: err instanceof Error ? err.message : 'Enter date as YYYY-MM-DD.',
+      });
       setShowDateEditor(true);
       return;
     }
@@ -203,7 +216,11 @@ export default function AddLoanScreen() {
       });
       router.replace(`/loan/${loan.id}`);
     } catch (err) {
-      Alert.alert('Check inputs', err instanceof Error ? err.message : 'Could not create loan.');
+      showToast({
+        tone: 'error',
+        title: 'Check Inputs',
+        subtitle: err instanceof Error ? err.message : 'Could not create loan.',
+      });
     } finally {
       setSaving(false);
     }
@@ -211,19 +228,31 @@ export default function AddLoanScreen() {
 
   const handleSave = async () => {
     if (!effectivePersonId) {
-      Alert.alert('Add a person first', 'Please select or add a borrower/lender.');
+      showToast({
+        tone: 'warning',
+        title: 'Person Required',
+        subtitle: 'Please select or add a borrower/lender.',
+      });
       return;
     }
     try {
       if (parsedAmountPaise <= 0n) {
-        Alert.alert('Invalid amount', 'Principal must be greater than ₹0.');
+        showToast({
+          tone: 'warning',
+          title: 'Invalid Amount',
+          subtitle: 'Principal must be greater than ₹0.',
+        });
         setStep(1);
         return;
       }
       const ratePpm = percentToRatePpm(rate);
       const rateCheck = validateInterestRate(ratePpm, ratePeriod);
       if (!rateCheck.ok) {
-        Alert.alert('Invalid interest rate', rateCheck.error);
+        showToast({
+          tone: 'error',
+          title: 'Invalid Interest Rate',
+          subtitle: rateCheck.error,
+        });
         return;
       }
       assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
@@ -237,16 +266,17 @@ export default function AddLoanScreen() {
       }
 
       if (warnings.length > 0) {
-        Alert.alert('Please double-check', warnings.join('\n\n'), [
-          { text: 'Edit', style: 'cancel' },
-          { text: 'Confirm & Save', onPress: () => commitLoan(ratePpm) },
-        ]);
+        setPendingLoanConfirm({ message: warnings.join('\n\n'), ratePpm });
         return;
       }
 
       await commitLoan(ratePpm);
     } catch (err) {
-      Alert.alert('Check inputs', err instanceof Error ? err.message : 'Could not create loan.');
+      showToast({
+        tone: 'error',
+        title: 'Check Inputs',
+        subtitle: err instanceof Error ? err.message : 'Could not create loan.',
+      });
     }
   };
 
@@ -749,6 +779,20 @@ export default function AddLoanScreen() {
           router.back();
         }}
         onKeepEditing={() => setShowUnsavedSheet(false)}
+      />
+      <ConfirmDialogModal
+        visible={pendingLoanConfirm !== null}
+        title="Please Double-Check"
+        message={pendingLoanConfirm?.message ?? ''}
+        cancelLabel="Edit"
+        confirmLabel="Confirm & Save"
+        tone="warning"
+        onCancel={() => setPendingLoanConfirm(null)}
+        onConfirm={() => {
+          const rateToSave = pendingLoanConfirm?.ratePpm;
+          setPendingLoanConfirm(null);
+          if (rateToSave !== undefined) commitLoan(rateToSave);
+        }}
       />
     </SafeAreaView>
   );

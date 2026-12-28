@@ -1,8 +1,16 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
-import { Button, Card, Field, usePalette } from '@/components/ui';
+import {
+  Button,
+  Card,
+  ConfirmDialogModal,
+  Field,
+  ValidationSummary,
+  usePalette,
+  useToast,
+} from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { findDuplicatePerson, validateIndianPhone } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
@@ -10,11 +18,17 @@ import { useLedger } from '@/src/state/LedgerContext';
 export default function AddPersonScreen() {
   const router = useRouter();
   const palette = usePalette();
+  const { showToast } = useToast();
   const { people, addPerson } = useLedger();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    reason: string;
+    normalizedPhone?: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const commitSave = async (normalizedPhone?: string) => {
@@ -25,34 +39,52 @@ export default function AddPersonScreen() {
         phone: normalizedPhone,
         notes: notes.trim() || undefined,
       });
+      showToast({
+        tone: 'success',
+        title: 'Person Added',
+        subtitle: `${name.trim()} is now in your People list.`,
+      });
       router.back();
     } catch (err) {
-      Alert.alert('Could not save', err instanceof Error ? err.message : 'Unexpected error');
+      showToast({
+        tone: 'error',
+        title: 'Could Not Save',
+        subtitle: err instanceof Error ? err.message : 'Unexpected error',
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleSave = async () => {
+    const nextErrors: string[] = [];
     const trimmed = name.trim();
     if (trimmed.length < 2) {
-      Alert.alert('Name required', 'Please enter a name (at least 2 characters).');
-      return;
+      nextErrors.push('Name is required (at least 2 characters).');
     }
     const phoneCheck = validateIndianPhone(phone);
     if (!phoneCheck.ok) {
-      Alert.alert('Invalid phone number', phoneCheck.error);
+      nextErrors.push(phoneCheck.error);
+    }
+    if (nextErrors.length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    const dup = findDuplicatePerson(trimmed, phoneCheck.normalized, people);
+
+    setErrors([]);
+    const dup = findDuplicatePerson(
+      trimmed,
+      phoneCheck.ok ? phoneCheck.normalized : undefined,
+      people
+    );
     if (dup) {
-      Alert.alert('Possible duplicate', `${dup.reason} Do you still want to add them?`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Add Anyway', onPress: () => commitSave(phoneCheck.normalized) },
-      ]);
+      setPendingDuplicate({
+        reason: dup.reason,
+        normalizedPhone: phoneCheck.ok ? phoneCheck.normalized : undefined,
+      });
       return;
     }
-    await commitSave(phoneCheck.normalized);
+    await commitSave(phoneCheck.ok ? phoneCheck.normalized : undefined);
   };
 
   return (
@@ -60,19 +92,27 @@ export default function AddPersonScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled">
+      <ValidationSummary errors={errors} />
+
       <Card style={styles.formCard}>
         <Field
           label="Full Name *"
           value={name}
-          onChangeText={setName}
+          onChangeText={(txt) => {
+            setName(txt);
+            if (errors.length > 0) setErrors([]);
+          }}
           placeholder="e.g. Ramesh Kumar"
           autoFocus
         />
         <Field
           label="Phone"
           value={phone}
-          onChangeText={setPhone}
-          placeholder="Optional phone number"
+          onChangeText={(txt) => {
+            setPhone(txt);
+            if (errors.length > 0) setErrors([]);
+          }}
+          placeholder="Optional 10-digit mobile"
           keyboardType="phone-pad"
         />
         <Field
@@ -88,6 +128,21 @@ export default function AddPersonScreen() {
         label={saving ? 'Saving...' : 'Save Person'}
         onPress={handleSave}
         disabled={saving}
+      />
+
+      <ConfirmDialogModal
+        visible={pendingDuplicate !== null}
+        title="Possible Duplicate Contact"
+        message={`${pendingDuplicate?.reason ?? ''} Do you still want to add them?`}
+        cancelLabel="Cancel"
+        confirmLabel="Add Anyway"
+        tone="warning"
+        onCancel={() => setPendingDuplicate(null)}
+        onConfirm={() => {
+          const phoneToSave = pendingDuplicate?.normalizedPhone;
+          setPendingDuplicate(null);
+          commitSave(phoneToSave);
+        }}
       />
     </ScrollView>
   );

@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Badge,
@@ -118,6 +118,12 @@ export default function LoanDetailScreen() {
     shareText: string;
   } | null>(null);
   const [pendingReverseId, setPendingReverseId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const hasReversibleEvent = summary
@@ -185,20 +191,20 @@ export default function LoanDetailScreen() {
       setInterestInput((Number(split.interestPaise) / 100).toFixed(2));
       setPrincipalInput((Number(split.principalPaise) / 100).toFixed(2));
       if (split.unallocatedCreditPaise > 0n) {
-        Alert.alert(
-          'Capped at amount due',
-          `Maximum payable is ${formatINR(
-            position.totalOutstandingPaise
-          )}. Entered amount exceeds total due by ${formatINR(
+        showToast({
+          tone: 'warning',
+          title: 'Capped at Amount Due',
+          subtitle: `Max payable is ${formatINR(position.totalOutstandingPaise)} (${formatINR(
             split.unallocatedCreditPaise
-          )}.`
-        );
+          )} over).`,
+        });
       }
     } catch (err) {
-      Alert.alert(
-        'Invalid amount',
-        err instanceof Error ? err.message : 'Enter a valid rupee amount.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Invalid Amount',
+        subtitle: err instanceof Error ? err.message : 'Enter a valid rupee amount.',
+      });
     }
   };
 
@@ -234,10 +240,11 @@ export default function LoanDetailScreen() {
       setWaterfallInput('');
       setReferenceNo('');
     } catch (err) {
-      Alert.alert(
-        'Payment failed',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Payment Failed',
+        subtitle: err instanceof Error ? err.message : 'Unexpected error',
+      });
     } finally {
       setSaving(false);
     }
@@ -255,7 +262,11 @@ export default function LoanDetailScreen() {
         feePaise: 0n,
       });
       if (!validation.ok) {
-        Alert.alert('Cannot post repayment', validation.error);
+        showToast({
+          tone: 'error',
+          title: 'Cannot Post Repayment',
+          subtitle: validation.error,
+        });
         return;
       }
 
@@ -271,19 +282,22 @@ export default function LoanDetailScreen() {
       }
 
       if (warnings.length > 0) {
-        Alert.alert('Please double-check', warnings.join('\n\n'), [
-          { text: 'Edit', style: 'cancel' },
-          { text: 'Confirm & Post', onPress: () => commitPayment(interestPaise, principalPaise) },
-        ]);
+        setPendingConfirm({
+          title: 'Please Double-Check',
+          message: warnings.join('\n\n'),
+          confirmLabel: 'Confirm & Post',
+          onConfirm: () => commitPayment(interestPaise, principalPaise),
+        });
         return;
       }
 
       await commitPayment(interestPaise, principalPaise);
     } catch (err) {
-      Alert.alert(
-        'Payment failed',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Payment Failed',
+        subtitle: err instanceof Error ? err.message : 'Unexpected error',
+      });
     }
   };
 
@@ -297,13 +311,19 @@ export default function LoanDetailScreen() {
         paymentMethod,
         note: topUpNote.trim() || 'Additional principal',
       });
+      showToast({
+        tone: 'success',
+        title: 'Principal Added',
+        subtitle: `${formatINR(amountPaise)} added from ${topUpDate}.`,
+      });
       setTopUpAmount('');
       setTopUpNote('');
     } catch (err) {
-      Alert.alert(
-        'Could not add principal',
-        err instanceof Error ? err.message : 'Check amount and date.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Add Principal',
+        subtitle: err instanceof Error ? err.message : 'Check amount and date.',
+      });
     } finally {
       setSaving(false);
     }
@@ -315,26 +335,29 @@ export default function LoanDetailScreen() {
       assertOnOrAfterDate(topUpDate, loan.startDate, 'Principal top-up date', 'loan start date');
       const amountPaise = rupeesToPaise(topUpAmount);
       if (amountPaise <= 0n) {
-        Alert.alert('Invalid amount', 'Top-up principal must be greater than ₹0.');
+        showToast({
+          tone: 'warning',
+          title: 'Invalid Amount',
+          subtitle: 'Top-up principal must be greater than ₹0.',
+        });
         return;
       }
       if (isLargeAmount(amountPaise)) {
-        Alert.alert(
-          'Please double-check',
-          `Large top-up amount: ${formatINR(amountPaise)}.`,
-          [
-            { text: 'Edit', style: 'cancel' },
-            { text: 'Confirm & Add', onPress: () => commitTopUp(amountPaise) },
-          ]
-        );
+        setPendingConfirm({
+          title: 'Please Double-Check',
+          message: `Large top-up amount: ${formatINR(amountPaise)}.`,
+          confirmLabel: 'Confirm & Add',
+          onConfirm: () => commitTopUp(amountPaise),
+        });
         return;
       }
       await commitTopUp(amountPaise);
     } catch (err) {
-      Alert.alert(
-        'Could not add principal',
-        err instanceof Error ? err.message : 'Check amount and date.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Add Principal',
+        subtitle: err instanceof Error ? err.message : 'Check amount and date.',
+      });
     }
   };
 
@@ -350,15 +373,17 @@ export default function LoanDetailScreen() {
       });
       setNewRate('');
       setNewRateReason('');
-      Alert.alert(
-        'Rate updated',
-        `New rate applies from ${newRateDate} onward. Past accruals remain unchanged.`
-      );
+      showToast({
+        tone: 'success',
+        title: 'Rate Updated',
+        subtitle: `Applies from ${newRateDate} onward. Past accruals unchanged.`,
+      });
     } catch (err) {
-      Alert.alert(
-        'Could not change rate',
-        err instanceof Error ? err.message : 'Check rate and effective date.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Change Rate',
+        subtitle: err instanceof Error ? err.message : 'Check rate and effective date.',
+      });
     } finally {
       setSaving(false);
     }
@@ -369,31 +394,39 @@ export default function LoanDetailScreen() {
       parseLocalDate(newRateDate);
       assertOnOrAfterDate(newRateDate, loan.startDate, 'Rate change date', 'loan start date');
       if (ratePeriods.some((rp) => rp.effectiveFrom === newRateDate)) {
-        Alert.alert(
-          'Duplicate date',
-          `A rate period already exists starting on ${newRateDate}. Pick another date.`
-        );
+        showToast({
+          tone: 'warning',
+          title: 'Duplicate Date',
+          subtitle: `A rate period already exists on ${newRateDate}.`,
+        });
         return;
       }
       const ratePpm = percentToRatePpm(newRate);
       const rateCheck = validateInterestRate(ratePpm, newRatePeriod);
       if (!rateCheck.ok) {
-        Alert.alert('Invalid rate', rateCheck.error);
+        showToast({
+          tone: 'error',
+          title: 'Invalid Rate',
+          subtitle: rateCheck.error,
+        });
         return;
       }
       if (rateCheck.warning) {
-        Alert.alert('Please double-check', rateCheck.warning, [
-          { text: 'Edit', style: 'cancel' },
-          { text: 'Confirm & Apply', onPress: () => commitRateChange(ratePpm) },
-        ]);
+        setPendingConfirm({
+          title: 'Please Double-Check',
+          message: rateCheck.warning,
+          confirmLabel: 'Confirm & Apply',
+          onConfirm: () => commitRateChange(ratePpm),
+        });
         return;
       }
       await commitRateChange(ratePpm);
     } catch (err) {
-      Alert.alert(
-        'Could not change rate',
-        err instanceof Error ? err.message : 'Check rate and effective date.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Change Rate',
+        subtitle: err instanceof Error ? err.message : 'Check rate and effective date.',
+      });
     }
   };
 
@@ -939,6 +972,20 @@ export default function LoanDetailScreen() {
         tone="danger"
         onCancel={() => setPendingReverseId(null)}
         onConfirm={executeReverse}
+      />
+      <ConfirmDialogModal
+        visible={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        message={pendingConfirm?.message ?? ''}
+        cancelLabel="Edit"
+        confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+        tone="warning"
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          if (action) action();
+        }}
       />
     </ScrollView>
   );
