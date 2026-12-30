@@ -56,7 +56,7 @@ interface AccountRow {
   id: string;
   name: string;
   type: AccountRecord['type'];
-  opening_balance_paise: number | bigint;
+  exact_opening: string;
   archived: number;
   deleted_at_utc: string | null;
   version: number;
@@ -69,7 +69,7 @@ function mapAccount(row: AccountRow): AccountRecord {
     id: row.id,
     name: row.name,
     type: row.type,
-    openingBalancePaise: toBigInt(row.opening_balance_paise),
+    openingBalancePaise: toBigInt(row.exact_opening),
     archived: row.archived === 1,
     deletedAtUtc: row.deleted_at_utc ?? null,
     version: Number(row.version ?? 1),
@@ -84,9 +84,10 @@ interface LoanRow {
   direction: LoanRecord['direction'];
   status: LoanRecord['status'];
   currency: 'INR';
-  agreed_principal_paise: number | bigint;
+  exact_principal: string;
   interest_method: LoanRecord['interestMethod'];
   day_count_convention: LoanRecord['dayCountConvention'];
+  calendar_month_proration: number;
   include_start_date: number;
   start_date: string;
   maturity_date: string | null;
@@ -104,9 +105,10 @@ function mapLoan(row: LoanRow): LoanRecord {
     direction: row.direction,
     status: row.status,
     currency: row.currency,
-    agreedPrincipalPaise: toBigInt(row.agreed_principal_paise),
+    agreedPrincipalPaise: toBigInt(row.exact_principal),
     interestMethod: row.interest_method,
     dayCountConvention: row.day_count_convention,
+    calendarMonthProration: row.calendar_month_proration === 1,
     includeStartDate: row.include_start_date === 1,
     startDate: row.start_date,
     maturityDate: row.maturity_date,
@@ -120,7 +122,7 @@ function mapLoan(row: LoanRow): LoanRecord {
 
 interface RatePeriodRow {
   effective_from: string;
-  rate_ppm: number | bigint;
+  rate_ppm: string;
   rate_period: RatePeriodChange['ratePeriod'];
 }
 
@@ -139,7 +141,7 @@ interface AllocationRow {
   transaction_id: string;
   loan_id: string;
   component: LedgerAllocation['component'];
-  amount_paise: number | bigint;
+  amount_paise: string;
 }
 
 export interface SyncOutboxRecord {
@@ -349,14 +351,14 @@ export function createRepositories(db: SqlExecutor) {
     },
 
     async getById(id: string): Promise<AccountRecord | null> {
-      const row = await db.get<AccountRow>('SELECT * FROM accounts WHERE id = ?;', [id]);
+      const row = await db.get<AccountRow>('SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts WHERE id = ?;', [id]);
       return row ? mapAccount(row) : null;
     },
 
     async list(includeArchived = false): Promise<AccountRecord[]> {
       const where = includeArchived ? '' : 'WHERE archived = 0 AND deleted_at_utc IS NULL';
       const rows = await db.all<AccountRow>(
-        `SELECT * FROM accounts ${where} ORDER BY name ASC;`
+        `SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts ${where} ORDER BY name ASC;`
       );
       return rows.map(mapAccount);
     },
@@ -542,7 +544,7 @@ export function createRepositories(db: SqlExecutor) {
       if (txRows.length === 0) return [];
 
       const allocRows = await db.all<AllocationRow>(
-        `SELECT transaction_id, loan_id, component, amount_paise
+        `SELECT transaction_id, loan_id, component, CAST(amount_paise AS TEXT) AS amount_paise
          FROM transaction_allocations
          WHERE loan_id = ?;`,
         [loanId]
@@ -671,13 +673,13 @@ export function createRepositories(db: SqlExecutor) {
     },
 
     async getById(id: string): Promise<LoanRecord | null> {
-      const row = await db.get<LoanRow>('SELECT * FROM loans WHERE id = ?;', [id]);
+      const row = await db.get<LoanRow>('SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE id = ?;', [id]);
       return row ? mapLoan(row) : null;
     },
 
     async listByDirection(direction: LoanRecord['direction']): Promise<LoanRecord[]> {
       const rows = await db.all<LoanRow>(
-        'SELECT * FROM loans WHERE direction = ? ORDER BY start_date DESC;',
+        'SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE direction = ? ORDER BY start_date DESC;',
         [direction]
       );
       return rows.map(mapLoan);
@@ -738,7 +740,7 @@ export function createRepositories(db: SqlExecutor) {
       if (!loan) return null;
 
       const rateRows = await db.all<RatePeriodRow>(
-        `SELECT effective_from, rate_ppm, rate_period
+        `SELECT effective_from, CAST(rate_ppm AS TEXT) AS rate_ppm, rate_period
          FROM loan_rate_periods
          WHERE loan_id = ?
          ORDER BY effective_from ASC;`,
@@ -752,6 +754,7 @@ export function createRepositories(db: SqlExecutor) {
         agreedPrincipalPaise: loan.agreedPrincipalPaise,
         interestMethod: loan.interestMethod,
         dayCountConvention: loan.dayCountConvention,
+        calendarMonthProration: loan.calendarMonthProration,
         includeStartDate: loan.includeStartDate,
         ratePeriods: rateRows.map((r) => ({
           effectiveFrom: r.effective_from,

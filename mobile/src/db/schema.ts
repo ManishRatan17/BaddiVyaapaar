@@ -188,4 +188,9 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    name: 'Calendar-month accrual on cloud loans',
+    sql: 'ALTER TABLE loans ADD COLUMN calendar_month_proration INTEGER NOT NULL DEFAULT 0 CHECK(calendar_month_proration IN (0,1));',
+  },
 ];

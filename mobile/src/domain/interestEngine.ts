@@ -3,6 +3,8 @@ import {
   compareLocalDate,
   daysBetween,
   daysInYear,
+  daysInMonth,
+  parseLocalDate,
   splitByCalendarYear,
 } from './dates.ts';
 import { formatINR } from './money.ts';
@@ -21,7 +23,7 @@ import type {
 /** 1% = 10_000n, so 100% = 1_000_000n */
 const RATE_DENOMINATOR = 1_000_000n;
 /** High-precision intermediate scale to avoid premature rounding across segments. */
-const PRECISION_SCALE = 1_000_000_000_000n;
+const PRECISION_SCALE = 1_000_000n * 377580n * 365n * 366n * 360n;
 
 function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (denominator <= 0n) {
@@ -72,6 +74,14 @@ function computeScaledInterestForSlice(
   if (principalPaise <= 0n || rate.ratePpm <= 0n) return 0n;
   const totalDays = daysBetween(fromDate, toDate);
   if (totalDays <= 0) return 0n;
+  if (terms.calendarMonthProration && rate.ratePeriod==='MONTHLY') {
+    const elapsed=(date:string)=>{
+      const {year,month,day}=parseLocalDate(date);
+      return BigInt(year*12+month)*377580n+BigInt(day-1)*(377580n/BigInt(daysInMonth(year,month)));
+    };
+    return principalPaise*rate.ratePpm*(elapsed(toDate)-elapsed(fromDate))*
+      (PRECISION_SCALE/(377580n*RATE_DENOMINATOR));
+  }
 
   if (terms.dayCountConvention === 'THIRTY_DAY_MONTH') {
     const periodDays = rate.ratePeriod === 'MONTHLY' ? 30n : 360n;

@@ -69,6 +69,7 @@ export interface ServerRatePeriod {
 }
 
 export interface ServerLoan {
+  calendarMonthProration?: boolean;
   id: string;
   personId: string;
   direction: Direction;
@@ -157,6 +158,7 @@ export interface ServerReportResponse {
 }
 
 export interface CloudSnapshot {
+  snapshot?: string;
   people: ServerPerson[];
   accounts: ServerAccount[];
   loans: ServerLoan[];
@@ -203,6 +205,7 @@ export interface CreateRepaymentPayload {
 export interface LedgerApiClientConfig {
   baseUrl: string;
   getAuthToken?: () => Promise<string | null> | string | null;
+  refreshAuthToken?: (rejected: string) => Promise<string>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -265,13 +268,11 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       idempotencyKey?: string;
       timeoutOverrideMs?: number;
       skipAuth?: boolean;
-    } = {}
+      retried?: boolean;
+    } = {},
   ): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(),
-      init.timeoutOverrideMs ?? timeoutMs
-    );
+    const timer = setTimeout(() => controller.abort(), init.timeoutOverrideMs ?? timeoutMs);
 
     try {
       const headers: Record<string, string> = {};
@@ -295,6 +296,16 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
         signal: controller.signal,
       });
 
+      if (
+        response.status === 401 &&
+        config.refreshAuthToken &&
+        headers.Authorization &&
+        !init.retried
+      ) {
+        clearTimeout(timer);
+        await config.refreshAuthToken(headers.Authorization.slice(7));
+        return request<T>(path, { ...init, retried: true });
+      }
       if (!response.ok) {
         let code = `HTTP_${response.status}`;
         let requestId: string | undefined;
@@ -337,26 +348,30 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
     }
   }
 
-  async function fetchAllPages<T>(resource: string): Promise<T[]> {
+  async function fetchAllPages<T>(resource: string, snapshot: string): Promise<T[]> {
     const collected: T[] = [];
     let offset = 0;
 
     while (true) {
       const page = await request<ApiPage<T>>(
-        `/api/v1/${resource}?limit=${PAGE_LIMIT}&offset=${offset}`
+        `/api/v1/${resource}?limit=${PAGE_LIMIT}&offset=${offset}&snapshot=${encodeURIComponent(snapshot)}`,
       );
       collected.push(...page.items);
-      if (page.items.length < PAGE_LIMIT || collected.length >= page.total) {
+      if (collected.length === page.total) {
         break;
       }
+      if (!page.items.length || collected.length > page.total)
+        throw new Error('Incomplete ledger snapshot');
       offset += page.items.length;
     }
 
     return collected;
   }
 
+  const freshness = () => request<{ snapshot: string }>('/api/v1/freshness');
   return {
     baseUrl,
+    freshness,
 
     async checkHealth(): Promise<boolean> {
       if (!baseUrl) return false;
@@ -371,36 +386,55 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       }
     },
 
-    async fetchAccountReconciliation(): Promise<ServerAccountReconciliationResponse> {
-      return request<ServerAccountReconciliationResponse>('/api/v1/reports/accounts');
+    async fetchAccountReconciliation(
+      snapshot?: string,
+    ): Promise<ServerAccountReconciliationResponse> {
+      return request<ServerAccountReconciliationResponse>(
+        '/api/v1/reports/accounts' +
+          (snapshot ? '?snapshot=' + encodeURIComponent(snapshot) : ''),
+      );
     },
 
     async fetchReports(asOf?: LocalDate): Promise<ServerReportResponse> {
-      const qs = asOf ? `?asOf=${encodeURIComponent(asOf)}&limit=100&offset=0` : '?limit=100&offset=0';
+      const qs = asOf
+        ? `?asOf=${encodeURIComponent(asOf)}&limit=100&offset=0`
+        : '?limit=100&offset=0';
       return request<ServerReportResponse>(`/api/v1/reports${qs}`);
     },
 
     async fetchSnapshot(): Promise<CloudSnapshot> {
-      const [people, accounts, loans, transactions, reports] = await Promise.all([
-        fetchAllPages<ServerPerson>('people'),
-        fetchAllPages<ServerAccount>('accounts'),
-        fetchAllPages<ServerLoan>('loans'),
-        fetchAllPages<ServerTransaction>('transactions'),
-        request<ServerReportResponse>('/api/v1/reports?limit=100&offset=0'),
-      ]);
-      return {
-        people,
-        accounts,
-        loans,
-        transactions,
-        reports,
-        syncedAtUtc: new Date().toISOString(),
-      };
+      for (let attempt = 0; ; attempt++) {
+        const { snapshot } = await freshness();
+        if (!snapshot) throw Error('Missing ledger snapshot');
+        try {
+          const [people, accounts, loans, transactions, reports] = await Promise.all([
+            fetchAllPages<ServerPerson>('people', snapshot),
+            fetchAllPages<ServerAccount>('accounts', snapshot),
+            fetchAllPages<ServerLoan>('loans', snapshot),
+            fetchAllPages<ServerTransaction>('transactions', snapshot),
+            request<ServerReportResponse>(
+              '/api/v1/reports?limit=100&offset=0&snapshot=' + encodeURIComponent(snapshot),
+            ),
+          ]);
+          return {
+            people,
+            accounts,
+            loans,
+            transactions,
+            reports,
+            syncedAtUtc: new Date().toISOString(),
+            snapshot,
+          };
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.code !== 'SNAPSHOT_CHANGED' || attempt >= 2)
+            throw e;
+        }
+      }
     },
 
     async createPerson(
       payload: CreatePersonPayload,
-      idempotencyKey: string
+      idempotencyKey: string,
     ): Promise<{ id: string; version: string }> {
       return request('/api/v1/people', {
         method: 'POST',
@@ -411,7 +445,7 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
 
     async createAccount(
       payload: CreateAccountPayload,
-      idempotencyKey: string
+      idempotencyKey: string,
     ): Promise<{ id: string; version: string }> {
       return request('/api/v1/accounts', {
         method: 'POST',
@@ -422,7 +456,7 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
 
     async createLoan(
       payload: CreateLoanPayload,
-      idempotencyKey: string
+      idempotencyKey: string,
     ): Promise<{ id: string; version: string; transactionId?: string }> {
       return request('/api/v1/loans', {
         method: 'POST',
@@ -434,7 +468,7 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
     async recordRepayment(
       loanId: string,
       payload: CreateRepaymentPayload,
-      idempotencyKey: string
+      idempotencyKey: string,
     ): Promise<{
       id: string;
       loanId: string;

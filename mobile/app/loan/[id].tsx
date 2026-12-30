@@ -569,7 +569,7 @@ export default function LoanDetailScreen() {
           <View style={styles.termCol}>
             <Text style={[styles.termLabel, { color: palette.textMuted }]}>Day Count</Text>
             <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
-              {formatDayCount(loan.dayCountConvention)}
+              {loan.calendarMonthProration ? 'Calendar month' : formatDayCount(loan.dayCountConvention)}
             </Text>
           </View>
         </View>

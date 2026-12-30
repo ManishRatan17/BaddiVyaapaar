@@ -55,6 +55,7 @@ export interface RatePeriodChange {
 }
 
 export interface LoanTerms {
+  calendarMonthProration?: boolean;
   id: string;
   direction: Direction;
   currency: 'INR';

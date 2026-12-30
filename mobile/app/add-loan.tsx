@@ -98,7 +98,6 @@ export default function AddLoanScreen() {
   const isDark = scheme === 'dark';
   const { people, accounts, isOnline, addLoan } = useLedger();
   const { showToast } = useToast();
-  const [showPrecisionTip, setShowPrecisionTip] = useState(true);
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
   const [pendingLoanConfirm, setPendingLoanConfirm] = useState<{
     message: string;
@@ -120,9 +119,8 @@ export default function AddLoanScreen() {
 
   const [rate, setRate] = useState('2');
   const [ratePeriod, setRatePeriod] = useState<RatePeriod>('MONTHLY');
-  const [interestMethod, setInterestMethod] = useState<InterestMethod>('REDUCING_SIMPLE');
-  const [dayCountConvention, setDayCountConvention] =
-    useState<DayCountConvention>('ACTUAL_365');
+  const interestMethod: InterestMethod = 'REDUCING_SIMPLE';
+  const dayCountConvention: DayCountConvention = 'ACTUAL_ACTUAL';
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [accountId, setAccountId] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -614,84 +612,9 @@ export default function AddLoanScreen() {
                 </View>
               </View>
 
-              {/* Method & Day Count 2x2 Grid */}
-              <View style={styles.gridRow}>
-                {(
-                  [
-                    ['REDUCING_SIMPLE', 'Reducing Simple'],
-                    ['FLAT_SIMPLE', 'Flat Simple'],
-                  ] as const
-                ).map(([val, label]) => {
-                  const active = interestMethod === val;
-                  return (
-                    <Pressable
-                      key={val}
-                      onPress={() => setInterestMethod(val)}
-                      style={[
-                        styles.pillChoice,
-                        {
-                          backgroundColor: active ? subtleBg : cardBg,
-                          borderColor: active ? (isDark ? '#475569' : palette.borderStrong) : borderColor,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.pillChoiceText,
-                          {
-                            color: active ? palette.text : palette.textMuted,
-                            fontWeight: active ? '700' : '600',
-                          },
-                        ]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: palette.textMuted,
-                  marginTop: -2,
-                  marginBottom: 4,
-                }}>
-                Simple interest only — no compounding on unpaid interest.
+              <Text style={{ fontSize: 13, lineHeight: 19, color: palette.textMuted }}>
+                Simple interest accrues daily on unpaid principal using the actual days in each month. Payments clear accrued interest first.
               </Text>
-
-              <View style={styles.gridRow}>
-                {(
-                  [
-                    ['THIRTY_DAY_MONTH', '30-Day Mo'],
-                    ['ACTUAL_365', 'Actual / 365'],
-                  ] as const
-                ).map(([val, label]) => {
-                  const active = dayCountConvention === val;
-                  return (
-                    <Pressable
-                      key={val}
-                      onPress={() => setDayCountConvention(val)}
-                      style={[
-                        styles.pillChoice,
-                        {
-                          backgroundColor: active ? subtleBg : cardBg,
-                          borderColor: active ? (isDark ? '#475569' : palette.borderStrong) : borderColor,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.pillChoiceText,
-                          {
-                            color: active ? palette.text : palette.textMuted,
-                            fontWeight: active ? '700' : '600',
-                          },
-                        ]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
 
               {/* Payment Mode with Icons (Matching Mockup 3) */}
               <Text style={[styles.sectionLabel, { color: palette.text, marginTop: 10 }]}>
@@ -891,15 +814,7 @@ export default function AddLoanScreen() {
                 />
               </View>
 
-              {showPrecisionTip && dayCountConvention === 'THIRTY_DAY_MONTH' ? (
-                <InlineBanner
-                  tone="info"
-                  title="Interest Tip"
-                  message="Switching to Actual / 365 gives higher precision for short-term loans."
-                  actionLabel="Got it"
-                  onAction={() => setShowPrecisionTip(false)}
-                />
-              ) : null}
+
             </ScrollView>
 
             {/* Pinned Step 2 Footer */}

@@ -7,6 +7,7 @@ import 'react-native-reanimated';
 import { ToastProvider } from '@/components/ui';
 import { useColorScheme } from '@/components/useColorScheme';
 import { LedgerProvider } from '@/src/state/LedgerContext';
+import { SessionGate } from '@/src/auth/SessionGate';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -47,24 +48,23 @@ function RootLayoutNav() {
   const colorScheme = useColorScheme();
 
   return (
-    <LedgerProvider>
-      <ToastProvider>
-        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-          <Stack>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
-            <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
-            <Stack.Screen name="add-loan" options={{ headerShown: false }} />
-            <Stack.Screen
-              name="voice-draft"
-              options={{ title: 'Voice Entry (Draft)' }}
-            />
-            <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
-            <Stack.Screen name="transactions" options={{ title: 'Transaction Log' }} />
-            <Stack.Screen name="accounts" options={{ title: 'Accounts & Balances' }} />
-          </Stack>
-        </ThemeProvider>
-      </ToastProvider>
-    </LedgerProvider>
+    <SessionGate>
+      <LedgerProvider>
+        <ToastProvider>
+          <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+            <Stack>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
+              <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
+              <Stack.Screen name="add-loan" options={{ headerShown: false }} />
+              <Stack.Screen name="voice-draft" options={{ title: 'Voice Entry (Draft)' }} />
+              <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
+              <Stack.Screen name="transactions" options={{ title: 'Transaction Log' }} />
+              <Stack.Screen name="accounts" options={{ title: 'Accounts & Balances' }} />
+            </Stack>
+          </ThemeProvider>
+        </ToastProvider>
+      </LedgerProvider>
+    </SessionGate>
   );
 }

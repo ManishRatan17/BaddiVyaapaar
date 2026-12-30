@@ -50,7 +50,7 @@ describe('SQLite ledger schema & repositories', () => {
     const first = await runMigrations(executor);
     const second = await runMigrations(executor);
 
-    assert.deepEqual(first, [1, 2]);
+    assert.deepEqual(first, [1, 2, 3]);
     assert.deepEqual(second, []);
   });
 

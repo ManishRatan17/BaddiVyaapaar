@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { AppState, Platform } from 'react-native';
+import {apiBase as API_BASE_URL,useSession} from '@/src/auth/SessionGate';
 
 import {
   ApiError,
@@ -17,6 +18,7 @@ import {
 } from '@/src/api/ledgerApiClient';
 import {
   getCacheMetadata,
+  ensureCacheOwner,
   isCacheStale,
   replaceReadCacheAtomically,
 } from '@/src/db/cache';
@@ -189,13 +191,12 @@ const EMPTY_KPIS: DashboardKPIs = {
 
 const RECONNECT_POLL_MS = 15_000;
 
-const API_BASE_URL = (process.env.EXPO_PUBLIC_API_BASE_URL ?? '').trim();
-// Pre-M5 development-only token hook; replaced by secure auth session in M5.
-const DEV_API_TOKEN = (process.env.EXPO_PUBLIC_DEV_API_TOKEN ?? '').trim();
 
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
+  const {user,getToken}=useSession();
+  const currentSnapshot=useRef<string|undefined>(undefined);
   const executorRef = useRef<SqlExecutor | null>(null);
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
@@ -203,9 +204,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     if (!API_BASE_URL) return null;
     return createLedgerApiClient({
       baseUrl: API_BASE_URL,
-      getAuthToken: () => (DEV_API_TOKEN ? DEV_API_TOKEN : null),
+      getAuthToken:getToken,
+      refreshAuthToken:getToken,
     });
-  }, []);
+  }, [getToken]);
 
   const isApiConfigured = apiClient !== null;
   const isWebFallback = Platform.OS === 'web';
@@ -295,7 +297,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
    * Fetch authoritative snapshot from the server and atomically refresh the SQLite read cache.
    * Coalesces overlapping triggers (launch, foreground, reconnect, post-write).
    */
-  const refreshFromServer = useCallback(async (): Promise<boolean> => {
+  const refreshFromServer = useCallback(async (afterWrite=false): Promise<boolean> => {
     if (!apiClient || !executorRef.current) {
       setConnectionStatus('offline');
       setSyncError(
@@ -306,6 +308,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
 
+    if(afterWrite && refreshInFlightRef.current)await refreshInFlightRef.current;
     if (refreshInFlightRef.current) {
       return refreshInFlightRef.current;
     }
@@ -314,6 +317,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       setIsSyncing(true);
       try {
         const snapshot = await apiClient.fetchSnapshot();
+        const recon=await apiClient.fetchAccountReconciliation(snapshot.snapshot);
         await replaceReadCacheAtomically(executorRef.current!, snapshot);
         await loadFromCache(executorRef.current!);
         if (snapshot.reports) {
@@ -331,12 +335,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             },
           });
         }
-        try {
-          const recon = await apiClient.fetchAccountReconciliation();
-          setAccountReconciliation(recon);
-        } catch {
-          // Keep previous reconciliation snapshot if endpoint unavailable.
-        }
+        setAccountReconciliation(recon);
+        currentSnapshot.current=snapshot.snapshot;
         setConnectionStatus('online');
         setSyncError(null);
         return true;
@@ -348,8 +348,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           setSyncError(err.message);
         } else {
           // Server reachable but returned auth/HTTP error — keep cache intact and surface truthfully.
-          const healthy = await apiClient.checkHealth();
-          setConnectionStatus(healthy ? 'online' : 'offline');
+          setConnectionStatus('offline');
           setSyncError(
             err instanceof Error
               ? err.message
@@ -393,8 +392,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const executor = await openExpoSqliteExecutor();
+        const executor = await openExpoSqliteExecutor('ledger-'+user.id+'.db');
         await runMigrations(executor);
+        await ensureCacheOwner(executor,user.id);
         if (!active) return;
         executorRef.current = executor;
         await loadFromCache(executor);
@@ -416,8 +416,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     init();
     return () => {
       active = false;
+      executorRef.current=null;
     };
-  }, [isWebFallback, loadFromCache, apiClient, refreshFromServer]);
+  }, [isWebFallback, loadFromCache, apiClient, refreshFromServer,user.id]);
 
   // 2. Foreground refresh: pull latest server snapshot whenever app returns to active state
   useEffect(() => {
@@ -432,13 +433,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   // 3. Reconnect polling: while offline, probe /health and auto-refresh once back online
   useEffect(() => {
-    if (!apiClient || isWebFallback || connectionStatus === 'online') return;
+    if (!apiClient || isWebFallback) return;
     const timer = setInterval(async () => {
-      if (!executorRef.current) return;
-      const reachable = await apiClient.checkHealth();
-      if (reachable) {
-        await refreshFromServer();
-      }
+      if (!executorRef.current || AppState.currentState!=='active' || refreshInFlightRef.current) return;
+      try{
+        const head=await apiClient.freshness();
+        if(connectionStatus!=='online'||currentSnapshot.current!==head.snapshot)await refreshFromServer();
+      }catch{setConnectionStatus('offline');}
     }, RECONNECT_POLL_MS);
     return () => clearInterval(timer);
   }, [apiClient, isWebFallback, connectionStatus, refreshFromServer]);
@@ -486,7 +487,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           },
           makeId('idem-person')
         );
-        await refreshFromServer();
+        await refreshFromServer(true);
         const now = new Date().toISOString();
         return {
           id: created.id,
@@ -527,7 +528,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           },
           makeId('idem-acc')
         );
-        await refreshFromServer();
+        await refreshFromServer(true);
         const now = new Date().toISOString();
         return {
           id: created.id,
@@ -587,7 +588,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           },
           makeId('idem-loan')
         );
-        await refreshFromServer();
+        await refreshFromServer(true);
         const now = new Date().toISOString();
         const loanRecord: LoanRecord = {
           id: created.id,
@@ -598,6 +599,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           agreedPrincipalPaise: input.principalPaise,
           interestMethod: 'REDUCING_SIMPLE',
           dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration: true,
           includeStartDate: true,
           startDate: input.startDate,
           maturityDate: input.maturityDate ?? null,
@@ -668,7 +670,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           },
           `idem-${paymentId}`
         );
-        await refreshFromServer();
+        await refreshFromServer(true);
       } catch (err) {
         return handleWriteError(err);
       }

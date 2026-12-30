@@ -65,6 +65,7 @@ export interface CreatePersonInput {
 }
 
 export interface LoanRecord {
+  calendarMonthProration?: boolean;
   id: string;
   personId: string;
   direction: Direction;

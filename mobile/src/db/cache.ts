@@ -174,10 +174,10 @@ export async function replaceReadCacheAtomically(
       await tx.run(
         `INSERT INTO loans (
           id, person_id, direction, status, currency, agreed_principal_paise,
-          interest_method, day_count_convention, include_start_date,
+          interest_method, day_count_convention, include_start_date, calendar_month_proration,
           start_date, maturity_date, notes, deleted_at_utc, version,
           created_at_utc, updated_at_utc
-        ) VALUES (?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);`,
+        ) VALUES (?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);`,
         [
           l.id,
           l.personId,
@@ -187,6 +187,7 @@ export async function replaceReadCacheAtomically(
           l.interestMethod,
           l.dayCountConvention,
           l.includeStartDate ? 1 : 0,
+          l.calendarMonthProration ? 1 : 0,
           l.startDate,
           l.maturityDate ?? null,
           l.notes ?? null,

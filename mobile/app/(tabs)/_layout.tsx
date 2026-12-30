@@ -1,4 +1,6 @@
 import { Tabs } from 'expo-router';
+import { Pressable, Text } from 'react-native';
+import { useSession } from '@/src/auth/SessionGate';
 import { SymbolView } from 'expo-symbols';
 
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
@@ -6,6 +8,7 @@ import { usePalette } from '@/components/ui';
 
 export default function TabLayout() {
   const palette = usePalette();
+  const session=useSession();
 
   return (
     <Tabs
@@ -43,6 +46,8 @@ export default function TabLayout() {
         options={{
           title: 'Home',
           headerTitle: 'BaddiVyaapaar',
+          headerRight:()=> <Pressable accessibilityRole="button" accessibilityLabel={'Sign out '+session.user.email}
+             style={{padding:12}} onPress={()=>void session.logout()}><Text style={{color:palette.tint,fontWeight:'600'}}>Sign out</Text></Pressable>,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{ ios: 'house.fill', android: 'home', web: 'home' }}

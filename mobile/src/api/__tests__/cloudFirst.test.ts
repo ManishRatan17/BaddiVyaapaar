@@ -142,6 +142,8 @@ describe('B09: Online ledger API client', () => {
       fetchImpl: (async (url: string | URL | Request) => {
         const path = new URL(String(url)).pathname;
         requested.push(path);
+        if(path==='/api/v1/freshness')return Response.json({snapshot:'fixture-1'});
+        assert.equal(new URL(String(url)).searchParams.get('snapshot'),'fixture-1');
         if (path === '/api/v1/reports') {
           return new Response(
             JSON.stringify({
@@ -234,6 +236,7 @@ describe('B10 & B12: Read-only SQLite cache & retired offline outbox', () => {
           agreedPrincipalPaise: '1000000',
           interestMethod: 'REDUCING_SIMPLE',
           dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration:true,
           includeStartDate: true,
           notes: null,
           version: '2',
@@ -294,6 +297,7 @@ describe('B10 & B12: Read-only SQLite cache & retired offline outbox', () => {
     );
 
     const cachedPeople = await repos.people.list();
+    assert.equal((await repos.loans.getTerms('l-srv-1'))?.calendarMonthProration,true);
     assert.equal(cachedPeople.length, 1);
     assert.equal(cachedPeople[0].name, 'Asha Mehta');
     const cachedEvents = await repos.ledger.listEventsForLoan('l-srv-1');
