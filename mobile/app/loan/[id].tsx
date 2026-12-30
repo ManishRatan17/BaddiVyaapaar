@@ -1,5 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -21,27 +20,20 @@ import {
   Field,
   InlineBanner,
   NotFoundCard,
-  PaymentReceiptCard,
   SectionHeader,
   SegmentedControl,
   usePalette,
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
-import {
-  allocatePaymentWaterfall,
-  validateRepaymentAgainstPosition,
-} from '@/src/domain/interestEngine';
-import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
+import { parseLocalDate } from '@/src/domain/dates';
+import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
 import {
   assertOnOrAfterDate,
-  findDuplicateReference,
-  isLargeAmount,
   validateInterestRate,
 } from '@/src/domain/validations';
-import type { PaymentMethod, RatePeriod } from '@/src/domain/types';
+import type { RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
 
@@ -91,21 +83,12 @@ export default function LoanDetailScreen() {
   const {
     isOnline,
     getLoanSummary,
-    recordPayment,
     changeInterestRate,
   } = useLedger();
 
   const summary = id ? getLoanSummary(id) : undefined;
 
   const [rateModalOpen, setRateModalOpen] = useState(false);
-
-  // Record Payment
-  const [waterfallInput, setWaterfallInput] = useState('');
-  const [interestInput, setInterestInput] = useState('');
-  const [principalInput, setPrincipalInput] = useState('');
-  const [paymentDate, setPaymentDate] = useState(getTodayLocalDate());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [referenceNo, setReferenceNo] = useState('');
 
   // Change Interest Rate
   const [newRate, setNewRate] = useState('');
@@ -114,11 +97,6 @@ export default function LoanDetailScreen() {
   const [newRateReason, setNewRateReason] = useState('');
 
   const [saving, setSaving] = useState(false);
-  const [lastReceipt, setLastReceipt] = useState<{
-    amountText: string;
-    subtitle: string;
-    shareText: string;
-  } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     message: string;
@@ -154,139 +132,13 @@ export default function LoanDetailScreen() {
   const repaidPct =
     position.principalDisbursedPaise > 0n
       ? Math.min(
-          100,
-          Number((position.principalRepaidPaise * 100n) / position.principalDisbursedPaise)
-        )
+        100,
+        Number((position.principalRepaidPaise * 100n) / position.principalDisbursedPaise)
+      )
       : 0;
 
   // Show newest transactions first for instant scanability
   const orderedEvents = [...events].reverse();
-
-  const handleAutoWaterfall = () => {
-    try {
-      const total = rupeesToPaise(waterfallInput || '0');
-      const unpaidFees =
-        position.feesChargedPaise > position.feesPaidPaise
-          ? position.feesChargedPaise - position.feesPaidPaise
-          : 0n;
-      const split = allocatePaymentWaterfall({
-        totalPaymentPaise: total,
-        feesDuePaise: unpaidFees,
-        interestDuePaise: position.interestUnpaidPaise,
-        principalOutstandingPaise: position.principalOutstandingPaise,
-      });
-      setInterestInput((Number(split.interestPaise) / 100).toFixed(2));
-      setPrincipalInput((Number(split.principalPaise) / 100).toFixed(2));
-      if (split.unallocatedCreditPaise > 0n) {
-        showToast({
-          tone: 'warning',
-          title: 'Capped at Amount Due',
-          subtitle: `Max payable is ${formatINR(position.totalOutstandingPaise)} (${formatINR(
-            split.unallocatedCreditPaise
-          )} over).`,
-        });
-      }
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Invalid Amount',
-        subtitle: err instanceof Error ? err.message : 'Enter a valid rupee amount.',
-      });
-    }
-  };
-
-  const liveDuplicateRef = findDuplicateReference(referenceNo, events);
-
-  const commitPayment = async (interestPaise: bigint, principalPaise: bigint) => {
-    try {
-      setSaving(true);
-      await recordPayment({
-        loanId: loan.id,
-        effectiveDate: paymentDate,
-        paymentMethod,
-        referenceNo: referenceNo.trim() || undefined,
-        interestPaise,
-        principalPaise,
-        feePaise: 0n,
-        unallocatedCreditPaise: 0n,
-      });
-      const totalText = formatINR(interestPaise + principalPaise);
-      const splitLabel = `Principal ${formatINR(principalPaise)} · Interest ${formatINR(interestPaise)} via ${paymentMethod}`;
-      setLastReceipt({
-        amountText: totalText,
-        subtitle: splitLabel,
-        shareText: `BaddiVyaapaar Payment Receipt\nPerson: ${person.name}\nDate: ${paymentDate}\nAmount: ${totalText}\nBreakdown: ${splitLabel}`,
-      });
-      showToast({
-        tone: 'success',
-        title: 'Payment Recorded',
-        subtitle: `${totalText} saved via ${paymentMethod}.`,
-      });
-      setInterestInput('');
-      setPrincipalInput('');
-      setWaterfallInput('');
-      setReferenceNo('');
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Payment Failed',
-        subtitle: err instanceof Error ? err.message : 'Unexpected error',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handlePostPayment = async () => {
-    try {
-      assertNotFutureDate(paymentDate, getTodayLocalDate(), 'Payment date');
-      assertOnOrAfterDate(paymentDate, loan.startDate, 'Payment date', 'loan start date');
-      const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
-      const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
-      const validation = validateRepaymentAgainstPosition(position, {
-        principalPaise,
-        interestPaise,
-        feePaise: 0n,
-      });
-      if (!validation.ok) {
-        showToast({
-          tone: 'error',
-          title: 'Cannot Post Repayment',
-          subtitle: validation.error,
-        });
-        return;
-      }
-
-      const warnings: string[] = [];
-      const dupRef = findDuplicateReference(referenceNo, events);
-      if (dupRef) {
-        warnings.push(
-          `Reference "${referenceNo.trim()}" was already used on ${dupRef.effectiveDate}.`
-        );
-      }
-      if (isLargeAmount(interestPaise + principalPaise)) {
-        warnings.push(`Large payment amount: ${formatINR(interestPaise + principalPaise)}.`);
-      }
-
-      if (warnings.length > 0) {
-        setPendingConfirm({
-          title: 'Please Double-Check',
-          message: warnings.join('\n\n'),
-          confirmLabel: 'Confirm & Post',
-          onConfirm: () => commitPayment(interestPaise, principalPaise),
-        });
-        return;
-      }
-
-      await commitPayment(interestPaise, principalPaise);
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Payment Failed',
-        subtitle: err instanceof Error ? err.message : 'Unexpected error',
-      });
-    }
-  };
 
   const commitRateChange = async (ratePpm: bigint) => {
     try {
@@ -364,6 +216,31 @@ export default function LoanDetailScreen() {
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
+      <Stack.Screen
+        options={{
+          title: 'Loan Detail',
+          headerRight: !settled
+            ? () => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Change interest rate"
+                  hitSlop={8}
+                  onPress={() => setRateModalOpen(true)}
+                  style={[
+                    styles.changeRateBtn,
+                    {
+                      backgroundColor: palette.surfaceSubtle,
+                      borderColor: palette.borderStrong,
+                    },
+                  ]}>
+                  <Text style={[styles.changeRateText, { color: palette.text }]}>
+                    Change Rate
+                  </Text>
+                </Pressable>
+              )
+            : undefined,
+        }}
+      />
       {/* Hero Summary Card */}
       <CloudStatusBanner />
       <Card style={styles.heroCard}>
@@ -512,172 +389,27 @@ export default function LoanDetailScreen() {
             </Text>
           </View>
         </View>
-        <View style={styles.termsFooter}>
-          <Text style={[styles.termsMeta, { color: palette.textMuted, flex: 1 }]}>
-            Started {loan.startDate}
-            {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
-            {loan.notes ? `\n${loan.notes}` : ''}
-          </Text>
-          {!settled ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Change interest rate"
-              onPress={() => setRateModalOpen(true)}
-              style={[
-                styles.changeRateBtn,
-                { backgroundColor: palette.surfaceSubtle, borderColor: palette.borderStrong },
-              ]}>
-              <Text style={[styles.changeRateText, { color: palette.text }]}>
-                Change Rate
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <Text style={[styles.termsMeta, { color: palette.textMuted }]}>
+          Started {loan.startDate}
+          {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
+          {loan.notes ? `\n${loan.notes}` : ''}
+        </Text>
       </Card>
 
-      {/* Dedicated Payment Section (separate from Loan Terms / Rate) */}
-      <SectionHeader title={isLent ? 'Receive Payment' : 'Make Payment'} />
-      <Card style={styles.formCard}>
-          <Text style={[styles.helperText, { color: palette.textMuted }]}>
-            Max due today: <Text style={{ color: accent, fontWeight: '700' }}>{formatINR(position.totalOutstandingPaise)}</Text>
-            {' '}(Principal {formatINR(position.principalOutstandingPaise)} + Interest {formatINR(position.interestUnpaidPaise)}). Overpayments are blocked.
-          </Text>
-          <View style={styles.inlineRow}>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="Lump Sum (Optional)"
-                prefix="₹"
-                value={waterfallInput}
-                onChangeText={setWaterfallInput}
-                placeholder="11000"
-                keyboardType="decimal-pad"
-              />
-            </View>
-            <Button
-              label="Auto Split"
-              variant="soft"
-              onPress={handleAutoWaterfall}
-              style={styles.inlineBtn}
-            />
-          </View>
-
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="Interest"
-                prefix="₹"
-                value={interestInput}
-                onChangeText={setInterestInput}
-                placeholder="0"
-                keyboardType="decimal-pad"
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="Principal"
-                prefix="₹"
-                value={principalInput}
-                onChangeText={setPrincipalInput}
-                placeholder="0"
-                keyboardType="decimal-pad"
-              />
-            </View>
-          </View>
-
-          <Field
-            label="Payment Date (YYYY-MM-DD)"
-            value={paymentDate}
-            onChangeText={setPaymentDate}
-          />
-          <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
-            Payment Mode
-          </Text>
-          <View style={styles.paymentModeRow}>
-            {(
-              [
-                { value: 'UPI', label: 'UPI', iosIcon: 'bolt.fill', androidIcon: 'bolt' },
-                { value: 'CASH', label: 'Cash', iosIcon: 'banknote', androidIcon: 'payments' },
-                { value: 'BANK', label: 'Bank', iosIcon: 'building.columns', androidIcon: 'account_balance' },
-                { value: 'CHEQUE', label: 'Cheque', iosIcon: 'doc.text', androidIcon: 'receipt_long' },
-              ] as const
-            ).map((mode) => {
-              const active = paymentMethod === mode.value;
-              const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
-              return (
-                <Pressable
-                  key={mode.value}
-                  onPress={() => setPaymentMethod(mode.value)}
-                  style={[
-                    styles.modePill,
-                    {
-                      backgroundColor: active ? activeFill : palette.card,
-                      borderColor: active ? accent : palette.border,
-                    },
-                  ]}>
-                  <SymbolView
-                    name={{
-                      ios: mode.iosIcon as any,
-                      android: mode.androidIcon as any,
-                      web: mode.androidIcon as any,
-                    }}
-                    tintColor={active ? accent : palette.textMuted}
-                    size={14}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      fontSize: 12,
-                      color: active ? palette.text : palette.textMuted,
-                      fontWeight: active ? '700' : '600',
-                    }}>
-                    {mode.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Field
-            label="UTR / Reference (Optional)"
-            value={referenceNo}
-            onChangeText={setReferenceNo}
-            placeholder="Optional bank or UPI reference"
-          />
-          {liveDuplicateRef ? (
-            <InlineBanner
-              tone="warning"
-              title="Duplicate UTR Detected"
-              message={`"${referenceNo.trim()}" was already used on ${liveDuplicateRef.effectiveDate}.`}
-            />
-          ) : null}
-          {lastReceipt ? (
-            <PaymentReceiptCard
-              amountText={lastReceipt.amountText}
-              subtitle={lastReceipt.subtitle}
-              shareText={lastReceipt.shareText}
-              onDismiss={() => setLastReceipt(null)}
-            />
-          ) : null}
-          {settled ? (
-            <InlineBanner
-              tone="info"
-              title="Loan Settled"
-              message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
-            />
-          ) : (
-            <Button
-              label={
-                saving
-                  ? 'Posting...'
-                  : !isOnline
-                    ? 'Offline — Connect to Post'
-                    : 'Post Payment'
-              }
-              variant={isLent ? 'lent' : 'borrowed'}
-              onPress={handlePostPayment}
-              disabled={saving || !isOnline}
-            />
-          )}
-        </Card>
+      {/* Primary Action — Opens dedicated full-screen Record Payment page */}
+      {settled ? (
+        <InlineBanner
+          tone="info"
+          title="Loan Settled"
+          message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
+        />
+      ) : (
+        <Button
+          label={isLent ? 'Receive Payment' : 'Make Payment'}
+          variant={isLent ? 'lent' : 'borrowed'}
+          onPress={() => router.push(`/record-payment?loanId=${encodeURIComponent(loan.id)}`)}
+        />
+      )}
 
       {/* Transaction History */}
       <SectionHeader
