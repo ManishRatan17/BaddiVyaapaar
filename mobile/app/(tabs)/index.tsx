@@ -155,15 +155,15 @@ export default function HomeDashboardScreen() {
       );
 
       return {
-        lentMainPaise: kpis.totalReceivablePaise,
+        lentMainPaise: kpis.totalReceivablePrincipalPaise,
         lentUnpaidIntPaise: kpis.totalReceivableInterestUnpaidPaise,
         lentIntReceivedPaise: kpis.interestCollectedPaise,
         lentExpectedPaise,
-        borrowedMainPaise: kpis.totalPayablePaise,
+        borrowedMainPaise: kpis.totalPayablePrincipalPaise,
         borrowedUnpaidIntPaise: kpis.totalPayableInterestUnpaidPaise,
         borrowedIntPaidPaise: kpis.interestPaidPaise,
         borrowedExpectedPaise,
-        netPaise: kpis.totalReceivablePaise - kpis.totalPayablePaise,
+        netPaise: kpis.totalReceivablePrincipalPaise - kpis.totalPayablePrincipalPaise,
         lentList: activeLentSummaries,
         borrowedList: activeBorrowedSummaries,
       };
@@ -284,8 +284,8 @@ export default function HomeDashboardScreen() {
       }
     }
 
-    const lentMainPaise = lentPrincipalPaise + lentIntReceivedPaise;
-    const borrowedMainPaise = borrowedPrincipalPaise + borrowedIntPaidPaise;
+    const lentMainPaise = lentPrincipalPaise;
+    const borrowedMainPaise = borrowedPrincipalPaise;
 
     return {
       lentMainPaise,
