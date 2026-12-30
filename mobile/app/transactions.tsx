@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   Badge,
@@ -18,6 +18,19 @@ import { useLedger } from '@/src/state/LedgerContext';
 
 type TxFilter = 'ALL' | 'LENT' | 'BORROWED' | 'REVERSED';
 
+const MONTH_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatMonthLabel(monthKey: string): string {
+  if (monthKey === 'ALL') return 'All Time';
+  const [y, m] = monthKey.split('-');
+  const idx = Number(m) - 1;
+  if (Number.isNaN(idx) || idx < 0 || idx > 11) return monthKey;
+  return `${MONTH_NAMES[idx]} ${y}`;
+}
+
 function formatRecordedTime(iso?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -32,9 +45,25 @@ export default function TransactionsScreen() {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<TxFilter>('ALL');
+  const [method, setMethod] = useState<PaymentMethod | 'ALL'>('ALL');
+  const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
-  const [method,setMethod]=useState<PaymentMethod|'ALL'>('ALL');
-  const entries=useMemo(()=>filterHistory(history,method,filter,search),[history,method,filter,search]);
+  const monthOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of history) {
+      if (item.effectiveDate && item.effectiveDate.length >= 7) {
+        set.add(item.effectiveDate.slice(0, 7));
+      }
+    }
+    return ['ALL', ...Array.from(set).sort((a, b) => b.localeCompare(a))];
+  }, [history]);
+
+  const entries = useMemo(() => {
+    const filtered = filterHistory(history, method, filter, search);
+    if (selectedMonth === 'ALL') return filtered;
+    return filtered.filter((item) => item.effectiveDate.startsWith(selectedMonth));
+  }, [history, method, filter, search, selectedMonth]);
 
   const interestTotals = useMemo(() => {
     let receivedPaise = 0n;
@@ -61,20 +90,47 @@ export default function TransactionsScreen() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
       <CloudStatusBanner />
-      <TextInput
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search person, UTR, UPI/Cash, date..."
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.search,
-          {
-            backgroundColor: palette.card,
-            borderColor: palette.border,
-            color: palette.text,
-          },
-        ]}
-      />
+      <View style={styles.searchRow}>
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search person, UTR, UPI/Cash..."
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.search,
+            {
+              flex: 1,
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              color: palette.text,
+            },
+          ]}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Choose month filter"
+          onPress={() => setMonthPickerOpen(true)}
+          style={({ pressed }) => [
+            styles.monthPill,
+            {
+              backgroundColor:
+                selectedMonth !== 'ALL' ? palette.tintSoft : palette.surface,
+              borderColor:
+                selectedMonth !== 'ALL' ? palette.tint : palette.border,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.monthPillText,
+              { color: selectedMonth !== 'ALL' ? palette.tint : palette.text },
+            ]}>
+            {formatMonthLabel(selectedMonth)}
+          </Text>
+          <Text style={{ color: palette.textSecondary, fontSize: 12 }}>⌄</Text>
+        </Pressable>
+      </View>
 
       <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
         {(['ALL','CASH','BANK','UPI','CHEQUE'] as const).map(mode=>(
@@ -99,8 +155,9 @@ export default function TransactionsScreen() {
       {entries.length > 0 ? (
         <Card style={styles.totalsCard}>
           <Text style={[styles.totalsTitle, { color: palette.textMuted }]}>
-            INTEREST TOTALS ({entries.length}{' '}
-            {entries.length === 1 ? 'ENTRY' : 'ENTRIES'})
+            INTEREST TOTALS
+            {selectedMonth !== 'ALL' ? ` · ${formatMonthLabel(selectedMonth).toUpperCase()}` : ''} (
+            {entries.length} {entries.length === 1 ? 'ENTRY' : 'ENTRIES'})
           </Text>
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
@@ -150,7 +207,12 @@ export default function TransactionsScreen() {
       {entries.length === 0 ? (
         <SearchZeroMatchCard
           filterLabel={
-            [method!=='ALL'?method:null,filter !== 'ALL' ? filter : null, search.trim() || null]
+            [
+              selectedMonth !== 'ALL' ? formatMonthLabel(selectedMonth) : null,
+              method !== 'ALL' ? method : null,
+              filter !== 'ALL' ? filter : null,
+              search.trim() || null,
+            ]
               .filter(Boolean)
               .join(' + ') || 'All Transactions'
           }
@@ -158,6 +220,7 @@ export default function TransactionsScreen() {
             setSearch('');
             setFilter('ALL');
             setMethod('ALL');
+            setSelectedMonth('ALL');
           }}
         />
       ) : (
@@ -228,6 +291,54 @@ export default function TransactionsScreen() {
           })}
         </Card>
       )}
+
+      <Modal
+        visible={monthPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMonthPickerOpen(false)}>
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setMonthPickerOpen(false)}>
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}>
+            <Text style={[styles.modalTitle, { color: palette.text }]}>
+              Filter by Month
+            </Text>
+            <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+              {monthOptions.map((m) => {
+                const active = m === selectedMonth;
+                return (
+                  <Pressable
+                    key={m}
+                    onPress={() => {
+                      setSelectedMonth(m);
+                      setMonthPickerOpen(false);
+                    }}
+                    style={[
+                      styles.monthOption,
+                      active && { backgroundColor: palette.tintSoft },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.monthOptionText,
+                        { color: active ? palette.tint : palette.text },
+                      ]}>
+                      {formatMonthLabel(m)}
+                    </Text>
+                    {active ? (
+                      <Text style={{ color: palette.tint, fontWeight: '800' }}>✓</Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
@@ -268,4 +379,37 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 11, fontWeight: '600' },
   totalValue: { fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
   totalsDivider: { width: 1, height: 30 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  monthPill: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+  },
+  monthPillText: { fontSize: 13, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 21, 23, 0.36)',
+    justifyContent: 'center',
+    padding: Spacing.xl,
+  },
+  modalSheet: {
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    padding: Spacing.lg,
+    gap: Spacing.sm,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '800', marginBottom: 4 },
+  monthOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: Radius.md,
+  },
+  monthOptionText: { fontSize: 15, fontWeight: '600' },
 });
