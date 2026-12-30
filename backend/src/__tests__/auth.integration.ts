@@ -46,6 +46,36 @@ export async function testAuth(url: string) {
       201,
     );
     assert.equal((await people(b.accessToken, 200)).total, 0);
+    async function ledger(path:string, payload?:object, key='read', token=a.accessToken, status=payload?201:200){
+      const res=await app.inject({url:'/api/v1/'+path,method:payload?'POST':'GET',payload,
+        headers:{authorization:'Bearer '+token,'idempotency-key':key}});
+      assert.equal(res.statusCode,status,res.body);
+      return res.json();
+    }
+    const personId=(await people(a.accessToken,200)).items[0].id;
+    const input={personId,direction:'LENT',paymentMethod:'CHEQUE',amountPaise:'1000000',
+      monthlyRatePpm:'100000',effectiveDate:'2024-01-01'};
+    const foreign=await ledger('accounts',undefined,'read',b.accessToken);
+    assert.equal(foreign.total,3);
+    await ledger('loans',{...input,accountId:foreign.items[0].id},'foreign',a.accessToken,400);
+    await ledger('loans',{...input,paymentMethod:'OTHER'},'invalid',a.accessToken,400);
+    const loan=await ledger('loans',input,'loan');
+    const repay=(paymentMethod:string,amountPaise:string,expectedVersion:number)=>
+      ledger('loans/'+loan.id+'/repayments',{paymentMethod,amountPaise,expectedVersion,
+        effectiveDate:'2024-02-01',paymentId:paymentMethod},paymentMethod);
+    const [first,retry]=await Promise.all([repay('CHEQUE','150000',1),repay('CHEQUE','150000',1)]);
+    assert.equal(first.transactionId,retry.transactionId);
+    await repay('BANK','10000',2);
+    await repay('CASH','20000',3);
+    await repay('UPI','30000',4);
+    assert.equal((await ledger('transactions')).total,5);
+    for(const method of ['CHEQUE','BANK','CASH','UPI']){
+      assert.equal((await ledger('transactions?paymentMethod='+method)).total,method==='CHEQUE'?2:1);
+    }
+    const amounts=(token:string)=>ledger('reports/accounts',undefined,'read',token)
+      .then(r=>r.balances.map((row:{currentBalancePaise:string})=>row.currentBalancePaise));
+    assert.deepEqual(await amounts(a.accessToken),['20000','-840000','30000']);
+    assert.deepEqual(await amounts(b.accessToken),['0','0','0']);
     await people('invalid', 401);
     await people(a.accessToken + 'x', 401);
     const expired = await new SignJWT(decodeJwt(a.accessToken))

@@ -16,6 +16,7 @@ export const listQuery = z
     personId: id.optional(),
     loanId: id.optional(),
     accountId: id.optional(),
+    paymentMethod:z.enum(['CASH','BANK','UPI','CHEQUE']).optional(),
     direction: direction.optional(),
     from: day.optional(),
     to: day.optional(),
@@ -116,6 +117,7 @@ export async function read(
     else if (isLoan && name === 'loanId') add('l.id=?', value);
     else if (name === 'search' && ['people', 'accounts'].includes(resource))
       add('strpos(lower(l.name),lower(?))>0', value);
+    else if (resource === 'transactions' && name === 'paymentMethod') add('l.payment_method=?', value);
     else if (resource === 'transactions' && name === 'from') add('l.effective_date>=?', value);
     else if (resource === 'transactions' && name === 'to') add('l.effective_date<=?', value);
     else if (resource === 'transactions' && (name === 'accountId' || name === 'loanId'))

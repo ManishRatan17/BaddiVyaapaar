@@ -6,11 +6,13 @@ export async function reconcile(db: PoolClient, owner: string) {
   const { rows } = await db.query(
     `
     WITH cash AS (
-      SELECT a.account_id,a.component,a.amount_paise,
+      SELECT coalesce(a.account_id,d.id) AS account_id,a.component,a.amount_paise,t.id,
         (l.direction='LENT') = (t.event_type='REPAYMENT') AS incoming
       FROM v_active_transactions t
       JOIN transaction_allocations a ON (a.owner_id,a.transaction_id)=(t.owner_id,t.id)
       JOIN loans l ON (l.owner_id,l.id)=(a.owner_id,a.loan_id)
+      LEFT JOIN accounts d ON a.account_id IS NULL AND d.owner_id=t.owner_id AND d.payment_default
+        AND d.account_type=CASE WHEN t.payment_method='CHEQUE' THEN 'BANK' ELSE t.payment_method END
       WHERE t.owner_id=$1 AND (t.event_type='REPAYMENT'
         OR (t.event_type='DISBURSEMENT' AND a.component='PRINCIPAL'))
     ), flows AS (
@@ -19,7 +21,7 @@ export async function reconcile(db: PoolClient, owner: string) {
         sum(amount_paise) FILTER(WHERE NOT incoming) AS paid,
         sum(amount_paise) FILTER(WHERE incoming AND component='INTEREST') AS interest_in,
         sum(amount_paise) FILTER(WHERE NOT incoming AND component='INTEREST') AS interest_out,
-        count(*) AS entries FROM cash GROUP BY account_id
+        count(DISTINCT id) AS entries FROM cash GROUP BY account_id
     )
     SELECT b.account_id AS "accountId",b.name,b.account_type AS "accountType",
       coalesce(b.opening_balance_paise,0)::text AS "openingPaise",
@@ -61,7 +63,15 @@ export async function reconcile(db: PoolClient, owner: string) {
       totals[key] = String(BigInt(totals[key]) + BigInt(row[key]));
   }
   const invalidTransactions = invalid.rows[0].count;
+  // Aggregate each historical account once. Bank includes Cheque.
+  const balances = ['CASH','BANK','UPI'].map(accountType=>{
+    const matching=accounts.filter(row=>row.accountType===accountType);
+    const sum=(key:string)=>String(matching.reduce((n,row)=>n+BigInt(row[key]),0n));
+    return {accountType,openingPaise:sum('openingPaise'),receivedPaise:sum('receivedPaise'),
+      paidPaise:sum('paidPaise'),currentBalancePaise:sum('currentBalancePaise')};
+  });
   return {
+    balances,
     accounts,
     totals,
     unassigned,

@@ -37,7 +37,7 @@ try {
     ).rowCount
   )
     throw Error('Upgrade legacy databases through 004 before adopting this runner');
-  for (const file of ['schema.sql', 'migrations/005_change_feed.sql', 'migrations/006_auth.sql']) {
+  for (const file of ['schema.sql', 'migrations/005_change_feed.sql', 'migrations/006_auth.sql','migrations/007_payment_accounts.sql']) {
     const sql = readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     const checksum = createHash('sha256').update(sql).digest('hex');
     const prior = (await db.query('SELECT checksum FROM schema_migrations WHERE name=$1', [file]))

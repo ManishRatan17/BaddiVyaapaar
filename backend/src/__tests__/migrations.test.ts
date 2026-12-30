@@ -48,6 +48,14 @@ for (const mode of ['fresh', 'upgrade']) {
           `);
           await db.query(sql('migrations/006_auth.sql'));
           await db.query(sql('migrations/006_auth.sql'));
+          await db.query(`INSERT INTO accounts(owner_id,id,name,account_type,opening_balance_paise)
+            VALUES ('a','legacy-bank','Bank','BANK',2000000),('b','bank-1','Bank A','BANK',12000),
+                   ('b','bank-2','Bank B','BANK',3000)`);
+          const defaults=sql('migrations/007_payment_accounts.sql');
+          await db.query(defaults);
+          await db.query(defaults);
+          assert.deepEqual((await db.query('SELECT owner_id,count(*) FROM accounts WHERE payment_default GROUP BY owner_id ORDER BY owner_id')).rows,
+            [{owner_id:'a',count:'3'},{owner_id:'b',count:'3'}]);
           await db.query(sql('runtime.sql').replaceAll('ledger_runtime',name));
           url.searchParams.set('options', '-c role=' + name);
           await exerciseApi(url.href);

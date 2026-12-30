@@ -33,12 +33,10 @@ export async function exerciseApi(url: string) {
     assert.equal(legacy.unassigned.paidPaise, '1100000');
     assert.equal(legacy.unassigned.receivedPaise, '0');
     const person = await call('people', { name: 'Asha' }, 'p', 201);
-    const account = await call(
-      'accounts',
-      { name: 'Bank', accountType: 'BANK', openingBalancePaise: '2000000' },
-      'a',
-      201,
-    );
+    const account = await call('accounts/legacy-bank');
+    const other=await call('reports/accounts',undefined,'',200,'beta');
+    assert.equal(other.balances.find((b:{accountType:string})=>b.accountType==='BANK').currentBalancePaise,'15000');
+    await call('accounts',{ name:'Bank',accountType:'BANK',openingBalancePaise:'2000000'},'a',410);
     const input = {
       personId: person.id,
       accountId: account.id,

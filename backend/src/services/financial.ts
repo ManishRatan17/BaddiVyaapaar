@@ -11,7 +11,8 @@ const amount = z
 const text = z.string().trim().max(2000).optional();
 const payment = z
   .object({
-    accountId: id,
+    accountId: id.optional(),
+    paymentMethod: z.enum(['CASH','BANK','UPI','CHEQUE']).optional(),
     effectiveDate: day,
     amountPaise: amount,
     referenceNo: id.optional(),
@@ -70,11 +71,8 @@ export async function write(
   const entity = randomUUID();
   let result: Record<string, unknown> = { id: entity, version: '1' };
   if ('accountType' in input) {
-    await db.query(
-      `INSERT INTO accounts(owner_id,id,name,account_type,opening_balance_paise)
-      VALUES ($1,$2,$3,$4,$5)`,
-      [owner, entity, input.name, input.accountType, input.openingBalancePaise],
-    );
+    // Existing receipts remain replayable. Never credit a second opening balance.
+    throw new LedgerError('ACCOUNTS_AUTOMATIC', 410);
   } else if ('name' in input) {
     await db.query(
       `INSERT INTO people(owner_id,id,name,phone,address,notes,updated_at_utc)
@@ -83,14 +81,19 @@ export async function write(
     );
   } else {
     if (input.effectiveDate > today) throw new LedgerError('FUTURE_DATE', 400);
+    const type = input.paymentMethod === 'CHEQUE' ? 'BANK' : input.paymentMethod;
+    if (!type && !input.accountId) throw new LedgerError('PAYMENT_METHOD_REQUIRED',400);
     const account = (
       await db.query(
-        `SELECT account_type FROM accounts WHERE owner_id=$1 AND id=$2
+        `SELECT id,account_type FROM accounts WHERE owner_id=$1
+      AND (CASE WHEN $2::text IS NULL THEN payment_default AND account_type=$3 ELSE id=$2 END)
       AND deleted_at_utc IS NULL AND NOT archived FOR SHARE`,
-        [owner, input.accountId],
+        [owner, input.accountId, type],
       )
     ).rows[0];
     if (!account || account.account_type === 'WALLET') throw new LedgerError('INVALID_ACCOUNT', 400);
+    if(type && type!==account.account_type)throw new LedgerError('PAYMENT_ACCOUNT_MISMATCH',400);
+    const method=input.paymentMethod??account.account_type;
     const opening = 'personId' in input;
     const event = opening ? randomUUID() : input.paymentId;
     const target = opening ? entity : loanId!;
@@ -146,13 +149,15 @@ export async function write(
     }
     if (input.referenceNo) {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,1))', [
-        JSON.stringify([owner, input.accountId, input.referenceNo]),
+        JSON.stringify([owner, account.account_type, input.referenceNo]),
       ]);
       const used = await db.query(
         `SELECT FROM transactions t JOIN transaction_allocations a
         ON a.owner_id=t.owner_id AND a.transaction_id=t.id
-        WHERE t.owner_id=$1 AND a.account_id=$2 AND t.reference_no=$3 LIMIT 1`,
-        [owner, input.accountId, input.referenceNo],
+        LEFT JOIN accounts ac ON ac.owner_id=a.owner_id AND ac.id=a.account_id
+        WHERE t.owner_id=$1 AND coalesce(ac.account_type,CASE WHEN t.payment_method='CHEQUE' THEN 'BANK' ELSE t.payment_method END)=$2
+        AND t.reference_no=$3 LIMIT 1`,
+        [owner, account.account_type, input.referenceNo],
       );
       if (used.rowCount) throw new LedgerError('DUPLICATE_REFERENCE');
     }
@@ -167,7 +172,7 @@ export async function write(
         opening ? 'DISBURSEMENT' : 'REPAYMENT',
         input.effectiveDate,
         input.amountPaise,
-        account.account_type,
+        method,
         input.referenceNo,
         input.note,
       ],
@@ -180,7 +185,7 @@ export async function write(
       await db.query(
         `INSERT INTO transaction_allocations(owner_id,id,transaction_id,loan_id,account_id,component,amount_paise)
         VALUES($1,$2,$3,$4,$5,$6,$7)`,
-        [owner, randomUUID(), event, target, input.accountId, component, value],
+        [owner, randomUUID(), event, target, account.id, component, value],
       );
     }
     result.transactionId = event;

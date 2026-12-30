@@ -37,16 +37,18 @@ export async function reliability(url: string, admin: pg.Client) {
     return res.json();
   }
   try {
-    assert.equal((await get('changes')).nextCursor, null);
+    const initial=await get('changes');
+    assert.equal(initial.items.length,3);
+    const since='changes?limit=1&cursor='+initial.nextCursor;
     const person = await post('people', 'p', { name: 'Alice' });
     const other = await post('people', 'p', { name: 'Bob' }, d);
     assert.notEqual(other.id, person.id);
-    const first = await get('changes?limit=1');
+    const first = await get(since);
     const head = await get('freshness');
     assert.equal(head.cursor, first.nextCursor);
     assert.equal((await get('people?snapshot=' + head.snapshot)).snapshot, head.snapshot);
     assert.equal(first.items[0].payload.name, 'Alice');
-    assert.equal(first.items[0].revision, '1');
+    assert.equal(first.items[0].revision, '4');
     assert.equal(
       (await request('changes?cursor=' + first.nextCursor, 'get', undefined, d)).statusCode,
       400,
@@ -56,7 +58,7 @@ export async function reliability(url: string, admin: pg.Client) {
     const stale = await request('people?offset=1&snapshot=' + head.snapshot);
     assert.equal(stale.statusCode, 409);
     assert.equal(stale.json().error.code, 'SNAPSHOT_CHANGED');
-    const page = await get('changes?limit=1');
+    const page = await get(since);
     assert.equal(page.nextCursor, first.nextCursor);
     assert.equal(page.hasMore, true);
 
@@ -67,7 +69,7 @@ export async function reliability(url: string, admin: pg.Client) {
     const visible = await get('changes?cursor=' + page.nextCursor);
     assert.deepEqual(
       visible.items.map((i: { revision: string }) => i.revision),
-      ['2'],
+      ['5'],
     );
     await admin.query('COMMIT');
     const transient = await pending;
@@ -84,7 +86,7 @@ export async function reliability(url: string, admin: pg.Client) {
     }
     assert.deepEqual(
       events.map((e) => e.revision),
-      ['2', '3', '4', '5', '6'],
+      ['5','6','7','8','9'],
     );
     assert.deepEqual(
       events.map((e) => e.payload?.name),
@@ -99,15 +101,12 @@ export async function reliability(url: string, admin: pg.Client) {
       [old.id, transient.id],
     );
     assert.equal((await get('changes?cursor=' + cursor)).nextCursor, cursor);
-    assert.equal((await get('changes', d)).items.length, 1);
+    assert.equal((await get('changes', d)).items.length, 4);
 
-    const cash = await post('accounts', 'cash', {
-      name: 'Cash',
-      accountType: 'CASH',
-      openingBalancePaise: '9007199254740993',
-    });
-    const bank = await post('accounts', 'bank', { name: 'Bank', accountType: 'BANK' });
-    const upi = await post('accounts', 'upi', { name: 'UPI', accountType: 'UPI' });
+    await admin.query("UPDATE accounts SET opening_balance_paise=9007199254740993 WHERE owner_id='c' AND account_type='CASH'");
+    const defaults=(await get('accounts')).items;
+    assert.equal(defaults.length,3);
+    const [cash,bank,upi]=['CASH','BANK','UPI'].map(type=>defaults.find((row:{accountType:string})=>row.accountType===type));
     const beforeLoan = (await get('changes')).nextCursor;
     const input = {
       direction: 'LENT',
@@ -207,9 +206,9 @@ export async function reliability(url: string, admin: pg.Client) {
         '0',
       );
     }
-    assert.equal((await get('reports/accounts', d)).accounts.length, 0);
+    assert.equal((await get('reports/accounts', d)).accounts.length, 3);
     assert.equal((await get('transactions', d)).total, 0);
-    assert.equal((await get('changes', d)).items.length, 1);
+    assert.equal((await get('changes', d)).items.length, 4);
   } finally {
     await admin.query('ROLLBACK');
     await app.close();

@@ -67,9 +67,8 @@ error.code and error.requestId. Refresh state before retrying VERSION_CONFLICT.
 | POST route | Required body | Optional |
 |---|---|---|
 | /people | name | phone, address, notes |
-| /accounts | name, accountType (CASH, BANK, UPI) | openingBalancePaise |
-| /loans | personId, accountId, direction (LENT or BORROWED), amountPaise, monthlyRatePpm, effectiveDate | maturityDate, referenceNo, note |
-| /loans/:id/repayments | accountId, amountPaise, effectiveDate, paymentId, expectedVersion | referenceNo, note |
+| /loans | personId, paymentMethod, direction (LENT or BORROWED), amountPaise, monthlyRatePpm, effectiveDate | maturityDate, referenceNo, note |
+| /loans/:id/repayments | paymentMethod, amountPaise, effectiveDate, paymentId, expectedVersion | referenceNo, note |
 
 Use one stable paymentId per payment across devices and retries. Repeated IDs
 and reused account references are rejected on distinct requests. Two payments
@@ -89,7 +88,7 @@ snapshot per request. Use the snapshot protocol below for multiple pages.
 - Loans and reports support personId, loanId, direction and asOf. The date
   applies to balances. Status and version describe the current record.
   Reports sum all filtered positions separately for LENT and BORROWED.
-- Transactions support inclusive from and to, loanId and accountId.
+- Transactions support inclusive from and to, loanId, accountId and paymentMethod.
   Historical reversals stay visible. Active balances exclude reversed entries.
 - Account balances include the opening balance and recorded cash movements.
   Negative balances are allowed. No transfers or bank reconciliation are implied.
@@ -125,7 +124,14 @@ and trigger functions. The runtime role only reads the change log through RLS.
    by owner and revision. Never expose partial batches. Refresh computed balances
    and reports after ledger changes or a business date rollover.
 
-GET /reports/accounts reconciles all recorded accounts, including archived
+Migration 007 provisions CASH, BANK and UPI per owner. Use paymentMethod
+(CASH, BANK, UPI or CHEQUE) for new loans and repayments. CHEQUE posts to
+BANK and retains its own history filter. Legacy accountId requests remain
+supported. POST /accounts returns 410 for new requests. Historical BANK
+entries cannot reliably be identified as cheques without a recorded method.
+
+GET /reports/accounts returns balances grouped by type including opening
+balances and all legacy accounts of that type. It reconciles all recorded accounts, including archived
 ones, against active transaction allocations. It reports opening, received,
 paid, interest received and paid, current balance and per-account difference
 in paise. Interest is already included in cash movements. The totals cover
