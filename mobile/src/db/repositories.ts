@@ -1,4 +1,3 @@
-import { canReverseEvent } from '../domain/interestEngine.ts';
 import type {
   LedgerAllocation,
   LedgerEvent,
@@ -155,18 +154,6 @@ export interface SyncOutboxRecord {
 }
 
 export function createRepositories(db: SqlExecutor) {
-  /**
-   * RETIRED (Cloud-First R1):
-   * New offline queued writes are permanently disabled. Existing legacy rows in
-   * `sync_outbox` are preserved untouched for inspection and never silently deleted.
-   */
-  const enqueueOutbox = async (
-    _tx: SqlExecutor,
-    _params: { entityType: string; entityId: string; payload: unknown; createdAtUtc: string }
-  ) => {
-    return;
-  };
-
   const outbox = {
     async countLegacyPending(): Promise<number> {
       const row = await db.get<{ cnt: number }>(
@@ -239,20 +226,6 @@ export function createRepositories(db: SqlExecutor) {
             ts,
           ]
         );
-        await enqueueOutbox(tx, {
-          entityType: 'person',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            name: input.name.trim(),
-            phone: input.phone ?? null,
-            address: input.address ?? null,
-            notes: input.notes ?? null,
-            archived: false,
-            updatedAtUtc: ts,
-          },
-        });
       });
       const created = await this.getById(input.id);
       if (!created) throw new Error('Failed to load newly created person.');
@@ -298,22 +271,6 @@ export function createRepositories(db: SqlExecutor) {
              VALUES (?, 'local', 'SOFT_DELETE', 'person', ?, 'Archived/soft-deleted', ?);`,
             [`audit-del-person-${id}-${ts}`, id, ts]
           );
-          await enqueueOutbox(tx, {
-            entityType: 'person',
-            entityId: `${id}-v${updated.version}`,
-            createdAtUtc: ts,
-            payload: {
-              id: updated.id,
-              name: updated.name,
-              phone: updated.phone,
-              address: updated.address,
-              notes: updated.notes,
-              archived: true,
-              deletedAtUtc: updated.deleted_at_utc,
-              version: Number(updated.version),
-              updatedAtUtc: ts,
-            },
-          });
         }
       });
     },
@@ -330,20 +287,6 @@ export function createRepositories(db: SqlExecutor) {
           ) VALUES (?, ?, ?, ?, 0, NULL, 1, ?, ?);`,
           [input.id, input.name.trim(), input.type, input.openingBalancePaise.toString(), ts, ts]
         );
-        await enqueueOutbox(tx, {
-          entityType: 'account',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            name: input.name.trim(),
-            accountType: input.type,
-            openingBalancePaise: input.openingBalancePaise.toString(),
-            archived: false,
-            version: 1,
-            updatedAtUtc: ts,
-          },
-        });
       });
       const created = await this.getById(input.id);
       if (!created) throw new Error('Failed to load newly created account.');
@@ -459,72 +402,11 @@ export function createRepositories(db: SqlExecutor) {
           ]
         );
 
-        await enqueueOutbox(tx, {
-          entityType: 'transaction',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            idempotencyKey: input.idempotencyKey,
-            type: input.type,
-            effectiveDate: input.effectiveDate,
-            recordedAtUtc: ts,
-            totalAmountPaise: totalAmountPaise.toString(),
-            paymentMethod: input.paymentMethod ?? null,
-            referenceNo: input.referenceNo ?? null,
-            note: input.note ?? null,
-            sourceDevice: input.sourceDevice ?? 'local',
-            reversesEventId: input.reversesEventId ?? null,
-            allocations: input.allocations.map((a) => ({
-              id: a.id,
-              loanId: a.loanId,
-              accountId: a.accountId ?? null,
-              component: a.component,
-              amountPaise: a.amountPaise.toString(),
-            })),
-          },
-        });
-
         return { posted: true, eventId: input.id };
       };
 
       // Avoid nested transactions when called inside an active transaction (e.g. loans.create()).
       return inTransaction ? execute(executor) : executor.withTransaction(execute);
-    },
-
-    async reverseTransaction(params: {
-      reversalId: string;
-      idempotencyKey: string;
-      reversesEventId: string;
-      effectiveDate: string;
-      reason: string;
-      nowMs?: number;
-    }): Promise<{ posted: boolean; eventId: string }> {
-      const target = await db.get<{ id: string; recorded_at_utc: string; event_type: string }>(
-        'SELECT id, recorded_at_utc, event_type FROM transactions WHERE id = ?;',
-        [params.reversesEventId]
-      );
-      if (!target) {
-        throw new Error('Transaction to reverse was not found.');
-      }
-      if (target.event_type === 'REVERSAL') {
-        throw new Error('A reversal entry cannot be reversed.');
-      }
-      if (!canReverseEvent(target.recorded_at_utc, params.nowMs)) {
-        throw new Error(
-          'Reversal window expired. Transactions can only be reversed within 2 minutes of recording.'
-        );
-      }
-
-      return this.postTransaction({
-        id: params.reversalId,
-        idempotencyKey: params.idempotencyKey,
-        type: 'REVERSAL',
-        effectiveDate: params.effectiveDate,
-        reversesEventId: params.reversesEventId,
-        note: params.reason,
-        allocations: [],
-      });
     },
 
     async listEventsForLoan(loanId: string): Promise<LedgerEvent[]> {
@@ -614,33 +496,6 @@ export function createRepositories(db: SqlExecutor) {
           ]
         );
 
-        await enqueueOutbox(tx, {
-          entityType: 'loan',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            personId: input.personId,
-            direction: input.direction,
-            status: 'ACTIVE',
-            currency: 'INR',
-            agreedPrincipalPaise: input.agreedPrincipalPaise.toString(),
-            interestMethod: input.interestMethod,
-            dayCountConvention: input.dayCountConvention,
-            includeStartDate: input.includeStartDate !== false,
-            startDate: input.startDate,
-            maturityDate: input.maturityDate ?? null,
-            notes: input.notes ?? null,
-            updatedAtUtc: ts,
-            initialRatePeriod: {
-              id: input.ratePeriodId,
-              effectiveFrom: input.startDate,
-              ratePpm: input.initialRatePpm.toString(),
-              ratePeriod: input.initialRatePeriod,
-            },
-          },
-        });
-
         if (input.initialDisbursement) {
           const d = input.initialDisbursement;
           await ledger.postTransaction(
@@ -718,20 +573,6 @@ export function createRepositories(db: SqlExecutor) {
             ts,
           ]
         );
-        await enqueueOutbox(tx, {
-          entityType: 'rate_period',
-          entityId: params.id,
-          createdAtUtc: ts,
-          payload: {
-            id: params.id,
-            loanId: params.loanId,
-            effectiveFrom: params.effectiveFrom,
-            ratePpm: params.ratePpm.toString(),
-            ratePeriod: params.ratePeriod,
-            reason: params.reason ?? null,
-            createdAtUtc: ts,
-          },
-        });
       });
     },
 

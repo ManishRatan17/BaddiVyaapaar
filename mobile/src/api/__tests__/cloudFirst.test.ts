@@ -13,7 +13,6 @@ import {
 import { runMigrations } from '../../db/migrate.ts';
 import { createRepositories } from '../../db/repositories.ts';
 import type { SqlExecutor, SqlValue } from '../../db/types.ts';
-import { inspectLegacyOutbox, pushPendingOutbox } from '../../sync/syncClient.ts';
 import {
   ApiError,
   createLedgerApiClient,
@@ -316,24 +315,7 @@ describe('B10 & B12: Read-only SQLite cache & retired offline outbox', () => {
     // Writing through repositories MUST NOT enqueue new outbox rows (B12).
     await repos.people.create({ id: 'p-local-test', name: 'No Queue' });
     assert.equal(await repos.outbox.countLegacyPending(), 1);
-
-    // Retired pushPendingOutbox MUST NOT call fetch or delete legacy entries.
-    let fetchCalled = false;
-    const result = await pushPendingOutbox({
-      baseUrl: 'https://api.example.com',
-      authToken: 'token',
-      outbox: repos.outbox,
-      fetchImpl: (async () => {
-        fetchCalled = true;
-        return new Response('{}', { status: 200 });
-      }) as typeof fetch,
-    });
-    assert.equal(fetchCalled, false);
-    assert.equal(result.retired, true);
-    assert.equal(result.attempted, 0);
-    assert.equal(result.legacyPendingCount, 1);
-
-    const preserved = await inspectLegacyOutbox(repos.outbox);
+    const preserved = await repos.outbox.listPending();
     assert.equal(preserved.length, 1);
     assert.equal(preserved[0].id, 'legacy-outbox-1');
 
