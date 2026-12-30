@@ -108,7 +108,7 @@ export default function AddLoanScreen() {
   const [direction, setDirection] = useState<Direction>(
     params.direction === 'BORROWED' ? 'BORROWED' : 'LENT'
   );
-  const [personId, setPersonId] = useState<string>(params.personId ?? people[0]?.id ?? '');
+  const [personId, setPersonId] = useState<string>(params.personId ?? '');
   const [showPersonPicker, setShowPersonPicker] = useState(false);
 
   const [amountRaw, setAmountRaw] = useState('');
@@ -126,7 +126,7 @@ export default function AddLoanScreen() {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const effectivePersonId = personId || people[0]?.id || '';
+  const effectivePersonId = personId;
   const selectedPerson = useMemo(
     () => people.find((p) => p.id === effectivePersonId),
     [people, effectivePersonId]
@@ -414,7 +414,7 @@ export default function AddLoanScreen() {
                         styles.selectorValue,
                         { color: selectedPerson ? palette.text : palette.textMuted },
                       ]}>
-                      {selectedPerson ? selectedPerson.name : 'No person selected'}
+                      {selectedPerson ? selectedPerson.name : 'Select a person'}
                     </Text>
                   </View>
                   <Pressable
@@ -425,7 +425,13 @@ export default function AddLoanScreen() {
                     }
                     style={({ pressed }) => [styles.changeBtn, pressed && { opacity: 0.65 }]}>
                     <Text style={[styles.changeText, { color: accent }]}>
-                      {people.length === 0 ? '+ Add' : showPersonPicker ? 'Done' : 'Change'}
+                      {people.length === 0
+                        ? '+ Add'
+                        : showPersonPicker
+                          ? 'Done'
+                          : selectedPerson
+                            ? 'Change'
+                            : 'Select'}
                     </Text>
                   </Pressable>
                 </View>
