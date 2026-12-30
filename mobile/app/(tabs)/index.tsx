@@ -17,12 +17,29 @@ import {
   usePalette,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import { useSession } from '@/src/auth/SessionGate';
 import { computeTotalExpectedMonthlyInterestPaise } from '@/src/domain/expectedInterest';
-import { getActiveEvents } from '@/src/domain/interestEngine';
+import { computeLoanPosition, getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
 import type { Direction, Paise, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
+
+function getMonthAsOfDate(monthKey: string, todayIso: string): string {
+  if (monthKey === 'ALL' || monthKey >= todayIso.slice(0, 7)) return todayIso;
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function getGreetingName(email?: string): string {
+  if (!email) return 'Manish';
+  const raw = email.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
+  if (!raw || raw.length <= 1) return 'Manish';
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
 
 const MONTH_NAMES = [
   'Jan',
@@ -82,7 +99,9 @@ export default function HomeDashboardScreen() {
   const scheme = useColorScheme();
   const palette = usePalette();
   const isDark = scheme === 'dark';
+  const { user } = useSession();
   const { ready, error, kpis, lentSummaries, borrowedSummaries, refresh } = useLedger();
+  const greetingName = getGreetingName(user?.email);
 
   const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
@@ -111,26 +130,64 @@ export default function HomeDashboardScreen() {
     return ['ALL', ...sorted];
   }, [kpis.asOfDate, lentSummaries, borrowedSummaries]);
 
-  // Compute Money Lent & Money Borrowed totals for the selected month (or All Time stock)
+  // Compute Money Lent & Money Borrowed totals + interest breakdowns for selected month (or All Time)
   const displayStats = useMemo(() => {
     if (selectedMonth === 'ALL') {
+      const lentExpectedPaise = computeTotalExpectedMonthlyInterestPaise(
+        activeLentSummaries.map((s) => {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          return {
+            principalOutstandingPaise: s.position.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          };
+        })
+      );
+      const borrowedExpectedPaise = computeTotalExpectedMonthlyInterestPaise(
+        activeBorrowedSummaries.map((s) => {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          return {
+            principalOutstandingPaise: s.position.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          };
+        })
+      );
+
       return {
         lentMainPaise: kpis.totalReceivablePaise,
-        lentIntPaise: kpis.totalReceivableInterestUnpaidPaise,
-        lentSubLabel: `+${formatINR(kpis.totalReceivableInterestUnpaidPaise)} int.`,
+        lentUnpaidIntPaise: kpis.totalReceivableInterestUnpaidPaise,
+        lentIntReceivedPaise: kpis.interestCollectedPaise,
+        lentExpectedPaise,
         borrowedMainPaise: kpis.totalPayablePaise,
-        borrowedIntPaise: kpis.totalPayableInterestUnpaidPaise,
-        borrowedSubLabel: `+${formatINR(kpis.totalPayableInterestUnpaidPaise)} int.`,
+        borrowedUnpaidIntPaise: kpis.totalPayableInterestUnpaidPaise,
+        borrowedIntPaidPaise: kpis.interestPaidPaise,
+        borrowedExpectedPaise,
         netPaise: kpis.totalReceivablePaise - kpis.totalPayablePaise,
         lentList: activeLentSummaries,
         borrowedList: activeBorrowedSummaries,
       };
     }
 
+    const monthAsOf = getMonthAsOfDate(selectedMonth, kpis.asOfDate);
+
     let lentPrincipalPaise: Paise = 0n;
-    let lentIntCollectedPaise: Paise = 0n;
+    let lentIntReceivedPaise: Paise = 0n;
+    let lentUnpaidIntPaise: Paise = 0n;
+    const lentExpectedItems: Array<{
+      principalOutstandingPaise: Paise;
+      ratePpm: bigint;
+      ratePeriod: RatePeriod;
+    }> = [];
+
     let borrowedPrincipalPaise: Paise = 0n;
     let borrowedIntPaidPaise: Paise = 0n;
+    let borrowedUnpaidIntPaise: Paise = 0n;
+    const borrowedExpectedItems: Array<{
+      principalOutstandingPaise: Paise;
+      ratePpm: bigint;
+      ratePeriod: RatePeriod;
+    }> = [];
 
     const lentList = activeLentSummaries.filter((s) =>
       getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
@@ -140,6 +197,33 @@ export default function HomeDashboardScreen() {
     );
 
     for (const s of lentSummaries) {
+      if (s.loan.startDate <= monthAsOf) {
+        const pos = computeLoanPosition(
+          {
+            id: s.loan.id,
+            direction: s.loan.direction,
+            currency: s.loan.currency,
+            agreedPrincipalPaise: s.loan.agreedPrincipalPaise,
+            interestMethod: s.loan.interestMethod,
+            dayCountConvention: s.loan.dayCountConvention,
+            calendarMonthProration: s.loan.calendarMonthProration,
+            includeStartDate: s.loan.includeStartDate,
+            ratePeriods: s.ratePeriods,
+          },
+          s.events,
+          monthAsOf
+        );
+        lentUnpaidIntPaise += pos.interestUnpaidPaise;
+        if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          lentExpectedItems.push({
+            principalOutstandingPaise: pos.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          });
+        }
+      }
+
       for (const ev of getActiveEvents(s.events)) {
         if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
         for (const a of ev.allocations) {
@@ -150,13 +234,40 @@ export default function HomeDashboardScreen() {
           ) {
             lentPrincipalPaise += a.amountPaise;
           } else if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
-            lentIntCollectedPaise += a.amountPaise;
+            lentIntReceivedPaise += a.amountPaise;
           }
         }
       }
     }
 
     for (const s of borrowedSummaries) {
+      if (s.loan.startDate <= monthAsOf) {
+        const pos = computeLoanPosition(
+          {
+            id: s.loan.id,
+            direction: s.loan.direction,
+            currency: s.loan.currency,
+            agreedPrincipalPaise: s.loan.agreedPrincipalPaise,
+            interestMethod: s.loan.interestMethod,
+            dayCountConvention: s.loan.dayCountConvention,
+            calendarMonthProration: s.loan.calendarMonthProration,
+            includeStartDate: s.loan.includeStartDate,
+            ratePeriods: s.ratePeriods,
+          },
+          s.events,
+          monthAsOf
+        );
+        borrowedUnpaidIntPaise += pos.interestUnpaidPaise;
+        if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          borrowedExpectedItems.push({
+            principalOutstandingPaise: pos.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          });
+        }
+      }
+
       for (const ev of getActiveEvents(s.events)) {
         if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
         for (const a of ev.allocations) {
@@ -173,16 +284,18 @@ export default function HomeDashboardScreen() {
       }
     }
 
-    const lentMainPaise = lentPrincipalPaise + lentIntCollectedPaise;
+    const lentMainPaise = lentPrincipalPaise + lentIntReceivedPaise;
     const borrowedMainPaise = borrowedPrincipalPaise + borrowedIntPaidPaise;
 
     return {
       lentMainPaise,
-      lentIntPaise: lentIntCollectedPaise,
-      lentSubLabel: `+${formatINR(lentIntCollectedPaise)} int. earned`,
+      lentUnpaidIntPaise,
+      lentIntReceivedPaise,
+      lentExpectedPaise: computeTotalExpectedMonthlyInterestPaise(lentExpectedItems),
       borrowedMainPaise,
-      borrowedIntPaise: borrowedIntPaidPaise,
-      borrowedSubLabel: `+${formatINR(borrowedIntPaidPaise)} int. paid`,
+      borrowedUnpaidIntPaise,
+      borrowedIntPaidPaise,
+      borrowedExpectedPaise: computeTotalExpectedMonthlyInterestPaise(borrowedExpectedItems),
       netPaise: lentMainPaise - borrowedMainPaise,
       lentList,
       borrowedList,
@@ -271,11 +384,18 @@ export default function HomeDashboardScreen() {
         style={styles.screen}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}>
-        {/* Top Row: Heading + Proper Month Dropdown */}
+        {/* Top Row: Greeting + Account Summary + Proper Month Dropdown */}
         <View style={styles.topRow}>
-          <Text style={[styles.screenHeading, { color: palette.text }]}>
-            Lent vs Borrowed
-          </Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.screenHeading, { color: palette.text }]}>
+              Hi, {greetingName}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.greetingSub, { color: palette.textMuted }]}>
+              {user?.email ? `${user.email} · Account & lending summary` : 'Your account & lending summary'}
+            </Text>
+          </View>
           <Pressable
             onPress={() => setDropdownOpen(true)}
             accessibilityRole="button"
@@ -368,7 +488,7 @@ export default function HomeDashboardScreen() {
                 Current interest (unpaid)
               </Text>
               <Text style={[styles.metricValue, { color: palette.text }]}>
-                {formatINR(kpis.totalReceivableInterestUnpaidPaise)}
+                {formatINR(displayStats.lentUnpaidIntPaise)}
               </Text>
             </View>
             <View style={styles.metricRow}>
@@ -376,7 +496,7 @@ export default function HomeDashboardScreen() {
                 Interest received
               </Text>
               <Text style={[styles.metricValue, { color: palette.text }]}>
-                {formatINR(kpis.interestCollectedPaise)}
+                {formatINR(displayStats.lentIntReceivedPaise)}
               </Text>
             </View>
             <View style={styles.metricRow}>
@@ -384,7 +504,7 @@ export default function HomeDashboardScreen() {
                 Expected interest
               </Text>
               <Text style={[styles.metricValue, { color: lentAccent }]}>
-                +{formatINR(expectedMonthlyInterestPaise)}/mo
+                +{formatINR(displayStats.lentExpectedPaise)}/mo
               </Text>
             </View>
           </Pressable>
@@ -421,7 +541,7 @@ export default function HomeDashboardScreen() {
                 Current interest (unpaid)
               </Text>
               <Text style={[styles.metricValue, { color: palette.text }]}>
-                {formatINR(kpis.totalPayableInterestUnpaidPaise)}
+                {formatINR(displayStats.borrowedUnpaidIntPaise)}
               </Text>
             </View>
             <View style={styles.metricRow}>
@@ -429,7 +549,7 @@ export default function HomeDashboardScreen() {
                 Interest paid
               </Text>
               <Text style={[styles.metricValue, { color: palette.text }]}>
-                {formatINR(kpis.interestPaidPaise)}
+                {formatINR(displayStats.borrowedIntPaidPaise)}
               </Text>
             </View>
             <View style={styles.metricRow}>
@@ -437,7 +557,7 @@ export default function HomeDashboardScreen() {
                 Expected to pay
               </Text>
               <Text style={[styles.metricValue, { color: borrowedAccent }]}>
-                {formatINR(expectedBorrowedInterestPaise)}/mo
+                {formatINR(displayStats.borrowedExpectedPaise)}/mo
               </Text>
             </View>
           </Pressable>
@@ -762,6 +882,10 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: -0.4,
+  },
+  greetingSub: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   periodPill: {
     flexDirection: 'row',
