@@ -17,6 +17,7 @@ import {
   usePalette,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import { computeTotalExpectedMonthlyInterestPaise } from '@/src/domain/expectedInterest';
 import { getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
@@ -204,6 +205,22 @@ export default function HomeDashboardScreen() {
     [overdueLoans]
   );
 
+  // Expected simple interest for one full month across currently active lendings
+  const expectedMonthlyInterestPaise = useMemo(
+    () =>
+      computeTotalExpectedMonthlyInterestPaise(
+        activeLentSummaries.map((s) => {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          return {
+            principalOutstandingPaise: s.position.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          };
+        })
+      ),
+    [activeLentSummaries]
+  );
+
   const activeList =
     selectedDirection === 'LENT'
       ? displayStats.lentList
@@ -357,8 +374,21 @@ export default function HomeDashboardScreen() {
           </Pressable>
         </View>
 
-        {/* Right-aligned Net Pill */}
+        {/* Expected Monthly Interest & Net Pills */}
         <View style={styles.netRow}>
+          <View
+            style={[
+              styles.netPill,
+              {
+                backgroundColor: palette.lentBg,
+                borderColor: palette.lent,
+                marginRight: 'auto',
+              },
+            ]}>
+            <Text style={[styles.netPillText, { color: lentAccent }]}>
+              Expected / mo: +{formatINR(expectedMonthlyInterestPaise)}
+            </Text>
+          </View>
           <View
             style={[
               styles.netPill,

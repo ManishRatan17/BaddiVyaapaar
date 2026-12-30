@@ -36,6 +36,24 @@ export default function TransactionsScreen() {
   const [method,setMethod]=useState<PaymentMethod|'ALL'>('ALL');
   const entries=useMemo(()=>filterHistory(history,method,filter,search),[history,method,filter,search]);
 
+  const interestTotals = useMemo(() => {
+    let receivedPaise = 0n;
+    let paidPaise = 0n;
+    for (const entry of entries) {
+      if (entry.isReversed || entry.type !== 'REPAYMENT') continue;
+      if (entry.direction === 'LENT') {
+        receivedPaise += entry.interestPaise;
+      } else {
+        paidPaise += entry.interestPaise;
+      }
+    }
+    return {
+      receivedPaise,
+      paidPaise,
+      netPaise: receivedPaise - paidPaise,
+    };
+  }, [entries]);
+
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
@@ -163,6 +181,53 @@ export default function TransactionsScreen() {
           })}
         </Card>
       )}
+
+      {entries.length > 0 ? (
+        <Card style={styles.totalsCard}>
+          <Text style={[styles.totalsTitle, { color: palette.textMuted }]}>
+            INTEREST TOTALS ({entries.length}{' '}
+            {entries.length === 1 ? 'ENTRY' : 'ENTRIES'})
+          </Text>
+          <View style={styles.totalsRow}>
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Interest Received
+              </Text>
+              <Text style={[styles.totalValue, { color: palette.lent }]}>
+                {formatINR(interestTotals.receivedPaise)}
+              </Text>
+            </View>
+            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Interest Paid
+              </Text>
+              <Text style={[styles.totalValue, { color: palette.borrowed }]}>
+                {formatINR(interestTotals.paidPaise)}
+              </Text>
+            </View>
+            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Net Interest
+              </Text>
+              <Text
+                style={[
+                  styles.totalValue,
+                  {
+                    color:
+                      interestTotals.netPaise >= 0n
+                        ? palette.lent
+                        : palette.danger,
+                  },
+                ]}>
+                {interestTotals.netPaise >= 0n ? '+' : ''}
+                {formatINR(interestTotals.netPaise)}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      ) : null}
     </ScrollView>
   );
 }
@@ -196,4 +261,11 @@ const styles = StyleSheet.create({
   dateText: { fontSize: 11, fontWeight: '600', marginLeft: 'auto' },
   splitText: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
   meta: { fontSize: 11, lineHeight: 16 },
+  totalsCard: { padding: Spacing.lg, gap: Spacing.sm },
+  totalsTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  totalsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  totalCol: { flex: 1, gap: 2 },
+  totalLabel: { fontSize: 11, fontWeight: '600' },
+  totalValue: { fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  totalsDivider: { width: 1, height: 30 },
 });
