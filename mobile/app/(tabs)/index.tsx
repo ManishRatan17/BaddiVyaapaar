@@ -86,6 +86,7 @@ export default function HomeDashboardScreen() {
 
   const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [interestDueOnly, setInterestDueOnly] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const activeLentSummaries = useMemo(
@@ -236,10 +237,19 @@ export default function HomeDashboardScreen() {
     [activeBorrowedSummaries]
   );
 
-  const activeList =
+  const directionList =
     selectedDirection === 'LENT'
       ? displayStats.lentList
       : displayStats.borrowedList;
+
+  // Show only people who have an active loan; apply Interest Due filter when enabled
+  const activeList = useMemo(
+    () =>
+      interestDueOnly
+        ? directionList.filter((item) => item.position.interestUnpaidPaise > 0n)
+        : directionList,
+    [directionList, interestDueOnly]
+  );
 
   const isLentSelected = selectedDirection === 'LENT';
   const netPrefix = displayStats.netPaise >= 0n ? '+' : '';
@@ -339,38 +349,44 @@ export default function HomeDashboardScreen() {
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <View style={styles.cardHeaderRow}>
-              <Text
-                style={[
-                  styles.cardTitle,
-                  { color: isLentSelected ? lentAccent : palette.textSecondary },
-                ]}>
-                Money Lent
-              </Text>
-              <View
-                style={[
-                  styles.estBadge,
-                  { backgroundColor: palette.lentBg, borderColor: palette.lent },
-                ]}>
-                <Text style={[styles.estBadgeText, { color: lentAccent }]}>
-                  +{formatINR(expectedMonthlyInterestPaise)}/mo
-                </Text>
-              </View>
-            </View>
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: isLentSelected ? lentAccent : palette.textSecondary },
+              ]}>
+              Money Lent
+            </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[styles.cardAmount, { color: palette.text }]}>
               {formatINR(displayStats.lentMainPaise)}
             </Text>
-            <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-              {displayStats.lentSubLabel}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.cardEstLine, { color: lentAccent }]}>
-              Expected interest: +{formatINR(expectedMonthlyInterestPaise)}/mo
-            </Text>
+            <View style={[styles.metricDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Current interest (unpaid)
+              </Text>
+              <Text style={[styles.metricValue, { color: palette.text }]}>
+                {formatINR(kpis.totalReceivableInterestUnpaidPaise)}
+              </Text>
+            </View>
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Interest received
+              </Text>
+              <Text style={[styles.metricValue, { color: palette.text }]}>
+                {formatINR(kpis.interestCollectedPaise)}
+              </Text>
+            </View>
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Expected interest
+              </Text>
+              <Text style={[styles.metricValue, { color: lentAccent }]}>
+                +{formatINR(expectedMonthlyInterestPaise)}/mo
+              </Text>
+            </View>
           </Pressable>
 
           <Pressable
@@ -386,60 +402,70 @@ export default function HomeDashboardScreen() {
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <View style={styles.cardHeaderRow}>
-              <Text
-                style={[
-                  styles.cardTitle,
-                  { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
-                ]}>
-                Money Borrowed
-              </Text>
-              <View
-                style={[
-                  styles.estBadge,
-                  { backgroundColor: palette.borrowedBg, borderColor: palette.borrowed },
-                ]}>
-                <Text style={[styles.estBadgeText, { color: borrowedAccent }]}>
-                  -{formatINR(expectedBorrowedInterestPaise)}/mo
-                </Text>
-              </View>
-            </View>
+            <Text
+              style={[
+                styles.cardTitle,
+                { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
+              ]}>
+              Money Borrowed
+            </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[styles.cardAmount, { color: palette.text }]}>
               {formatINR(displayStats.borrowedMainPaise)}
             </Text>
-            <Text style={[styles.cardSub, { color: palette.textMuted }]}>
-              {displayStats.borrowedSubLabel}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.cardEstLine, { color: borrowedAccent }]}>
-              Expected to pay: {formatINR(expectedBorrowedInterestPaise)}/mo
-            </Text>
+            <View style={[styles.metricDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Current interest (unpaid)
+              </Text>
+              <Text style={[styles.metricValue, { color: palette.text }]}>
+                {formatINR(kpis.totalPayableInterestUnpaidPaise)}
+              </Text>
+            </View>
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Interest paid
+              </Text>
+              <Text style={[styles.metricValue, { color: palette.text }]}>
+                {formatINR(kpis.interestPaidPaise)}
+              </Text>
+            </View>
+            <View style={styles.metricRow}>
+              <Text numberOfLines={1} style={[styles.metricLabel, { color: palette.textMuted }]}>
+                Expected to pay
+              </Text>
+              <Text style={[styles.metricValue, { color: borrowedAccent }]}>
+                {formatINR(expectedBorrowedInterestPaise)}/mo
+              </Text>
+            </View>
           </Pressable>
         </View>
 
-        {/* Right-aligned Net Pill */}
-        <View style={styles.netRow}>
-          <View
-            style={[
-              styles.netPill,
-              {
-                backgroundColor: isDark ? '#141920' : palette.card,
-                borderColor: isDark ? '#26303D' : palette.border,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.netPillText,
-                { color: displayStats.netPaise >= 0n ? lentAccent : overdueFg },
-              ]}>
-              Net {netPrefix}
-              {formatINR(displayStats.netPaise)}
+        {/* Net Position Summary Card */}
+        <View
+          style={[
+            styles.netPositionCard,
+            {
+              backgroundColor: idleCardBg,
+              borderColor: idleBorder,
+            },
+          ]}>
+          <Text style={[styles.netPositionLabel, { color: palette.text }]}>
+            Net Position{' '}
+            <Text style={{ color: palette.textMuted, fontWeight: '500' }}>
+              (Lent − Borrowed)
             </Text>
-          </View>
+          </Text>
+          <Text
+            style={[
+              styles.netPositionValue,
+              { color: displayStats.netPaise >= 0n ? lentAccent : overdueFg },
+            ]}>
+            {netPrefix}
+            {formatINR(displayStats.netPaise)}
+          </Text>
         </View>
 
         {/* Dynamic Detail List for Selected Card (Lent vs Borrowed) */}
@@ -451,6 +477,74 @@ export default function HomeDashboardScreen() {
                 : `PEOPLE YOU OWE (${activeList.length})`}
               {selectedMonth !== 'ALL' ? ` · ${formatMonthLabel(selectedMonth)}` : ''}
             </Text>
+            <View style={styles.filterPills}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: !interestDueOnly }}
+                onPress={() => setInterestDueOnly(false)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: !interestDueOnly
+                      ? isLentSelected
+                        ? lentActiveBg
+                        : borrowedActiveBg
+                      : idleCardBg,
+                    borderColor: !interestDueOnly
+                      ? isLentSelected
+                        ? lentAccent
+                        : borrowedAccent
+                      : idleBorder,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    {
+                      color: !interestDueOnly
+                        ? isLentSelected
+                          ? lentAccent
+                          : borrowedAccent
+                        : palette.textMuted,
+                    },
+                  ]}>
+                  All
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: interestDueOnly }}
+                onPress={() => setInterestDueOnly(true)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: interestDueOnly
+                      ? isLentSelected
+                        ? lentActiveBg
+                        : borrowedActiveBg
+                      : idleCardBg,
+                    borderColor: interestDueOnly
+                      ? isLentSelected
+                        ? lentAccent
+                        : borrowedAccent
+                      : idleBorder,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    {
+                      color: interestDueOnly
+                        ? isLentSelected
+                          ? lentAccent
+                          : borrowedAccent
+                        : palette.textMuted,
+                    },
+                  ]}>
+                  Interest Due
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           {activeList.length === 0 ? (
@@ -458,26 +552,36 @@ export default function HomeDashboardScreen() {
               title={
                 !ready
                   ? 'Loading Ledger...'
-                  : selectedMonth !== 'ALL'
-                    ? `No Activity in ${formatMonthLabel(selectedMonth)}`
-                    : isLentSelected
-                      ? 'No Lent Loans Yet'
-                      : 'No Borrowed Loans Yet'
+                  : interestDueOnly
+                    ? 'No Interest Due'
+                    : selectedMonth !== 'ALL'
+                      ? `No Activity in ${formatMonthLabel(selectedMonth)}`
+                      : isLentSelected
+                        ? 'No Lent Loans Yet'
+                        : 'No Borrowed Loans Yet'
               }
               description={
-                selectedMonth !== 'ALL'
-                  ? 'Switch the month filter to All Time to view all recorded loans.'
-                  : isLentSelected
-                    ? 'Record your first lent loan to track principal, interest, and due dates.'
-                    : 'Keep track of money borrowed separately from money lent.'
+                interestDueOnly
+                  ? 'No active loans currently have unpaid accrued interest.'
+                  : selectedMonth !== 'ALL'
+                    ? 'Switch the month filter to All Time to view all recorded loans.'
+                    : isLentSelected
+                      ? 'Record your first lent loan to track principal, interest, and due dates.'
+                      : 'Keep track of money borrowed separately from money lent.'
               }
               actionLabel={
-                selectedMonth !== 'ALL' ? 'Show All Time' : '+ New Loan'
+                interestDueOnly
+                  ? 'Show All'
+                  : selectedMonth !== 'ALL'
+                    ? 'Show All Time'
+                    : '+ New Loan'
               }
               onAction={() =>
-                selectedMonth !== 'ALL'
-                  ? setSelectedMonth('ALL')
-                  : router.push(`/add-loan?direction=${selectedDirection}`)
+                interestDueOnly
+                  ? setInterestDueOnly(false)
+                  : selectedMonth !== 'ALL'
+                    ? setSelectedMonth('ALL')
+                    : router.push(`/add-loan?direction=${selectedDirection}`)
               }
             />
           ) : (
@@ -526,11 +630,10 @@ export default function HomeDashboardScreen() {
                       {latestRate
                         ? ` · ${formatRateCompact(latestRate.ratePpm, latestRate.ratePeriod)}`
                         : ''}
-                      {` · ${
-                        item.loan.interestMethod === 'FLAT_SIMPLE'
-                          ? 'Flat Simple'
-                          : 'Reducing Simple'
-                      }`}
+                      {` · ${item.loan.interestMethod === 'FLAT_SIMPLE'
+                        ? 'Flat Simple'
+                        : 'Reducing Simple'
+                        }`}
                     </Text>
                   </View>
 
@@ -736,6 +839,62 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     marginTop: 2,
+  },
+  metricDivider: {
+    height: 1,
+    marginVertical: 6,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+    paddingVertical: 1.5,
+  },
+  metricLabel: {
+    fontSize: 10,
+    fontWeight: '500',
+    flex: 1,
+  },
+  metricValue: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  netPositionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: Spacing.sm,
+  },
+  netPositionLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  netPositionValue: {
+    fontSize: 16,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  filterPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  filterChip: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  filterChipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   cardAmount: {
     fontSize: 26,
