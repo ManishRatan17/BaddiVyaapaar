@@ -1,14 +1,19 @@
 import Fastify from 'fastify';
 
-import { syncPushBodySchema } from './schemas/sync.js';
-import { InMemorySyncStore, SyncService } from './services/syncService.js';
+import { createDatabasePool, registerDatabaseHealth } from './db/pool.ts';
+import { registerLedger } from './ledgerApi.ts';
+import { developmentIdentity } from './devIdentity.ts';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const SYNC_API_TOKEN = process.env.SYNC_API_TOKEN;
 const DEFAULT_OWNER_ID = process.env.DEFAULT_OWNER_ID ?? 'owner-local-1';
 
 const app = Fastify({ logger: true });
-const syncService = new SyncService(new InMemorySyncStore());
+const pool = createDatabasePool(app);
+registerDatabaseHealth(app, pool);
+const devIdentity = developmentIdentity(process.env);
+if (devIdentity) app.log.warn('Development test identities enabled');
+registerLedger(app, pool, devIdentity ?? requireAuth);
 
 function requireAuth(authHeader?: string): string | null {
   if (!SYNC_API_TOKEN) {
@@ -26,34 +31,14 @@ app.get('/health', async () => ({
   timeUtc: new Date().toISOString(),
 }));
 
-app.post('/sync/push', async (request, reply) => {
-  const ownerId = requireAuth(request.headers.authorization);
-  if (!ownerId) {
-    return reply.code(401).send({ error: 'Unauthorized' });
-  }
-
-  const parsed = syncPushBodySchema.safeParse(request.body);
-  if (!parsed.success) {
-    return reply.code(400).send({
-      error: 'Invalid sync payload',
-      issues: parsed.error.issues,
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    app.close().catch(() => {
+      app.log.error('Server shutdown failed');
+      process.exitCode = 1;
     });
-  }
-
-  const result = await syncService.push(ownerId, parsed.data.operations);
-  return reply.code(200).send(result);
-});
-
-app.get<{ Querystring: { since?: string } }>('/sync/pull', async (request, reply) => {
-  const ownerId = requireAuth(request.headers.authorization);
-  if (!ownerId) {
-    return reply.code(401).send({ error: 'Unauthorized' });
-  }
-
-  const sinceUtc = request.query.since ?? null;
-  const result = await syncService.pull(ownerId, sinceUtc);
-  return reply.code(200).send(result);
-});
+  });
+}
 
 app.listen({ port: PORT, host: '0.0.0.0' }).catch((err) => {
   app.log.error(err);

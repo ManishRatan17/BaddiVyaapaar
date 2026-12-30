@@ -85,19 +85,27 @@ BEGIN
 END $$;
 
 -- 6. Transaction totals + backfill from existing allocations
-ALTER TABLE transactions
-  ADD COLUMN IF NOT EXISTS total_amount_paise BIGINT NOT NULL DEFAULT 0;
-
-UPDATE transactions t
-SET total_amount_paise = sub.alloc_sum
-FROM (
-  SELECT owner_id, transaction_id, COALESCE(SUM(amount_paise), 0) AS alloc_sum
-  FROM transaction_allocations
-  GROUP BY owner_id, transaction_id
-) sub
-WHERE t.owner_id = sub.owner_id
-  AND t.id = sub.transaction_id
-  AND t.event_type <> 'REVERSAL';
+-- Only v1 needs a backfill. Rewriting existing totals on replay would queue
+-- deferred triggers before ALTER TABLE and could mask inconsistent history.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute WHERE attrelid = 'transactions'::regclass
+      AND attname = 'total_amount_paise' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE transactions ADD COLUMN total_amount_paise BIGINT NOT NULL DEFAULT 0;
+    UPDATE transactions t
+    SET total_amount_paise = sub.alloc_sum
+    FROM (
+      SELECT owner_id, transaction_id, SUM(amount_paise) AS alloc_sum
+      FROM transaction_allocations
+      GROUP BY owner_id, transaction_id
+    ) sub
+    WHERE t.owner_id = sub.owner_id
+      AND t.id = sub.transaction_id
+      AND t.event_type <> 'REVERSAL';
+  END IF;
+END $$;
 
 ALTER TABLE transactions DROP CONSTRAINT IF EXISTS chk_tx_total_nonnegative;
 ALTER TABLE transactions
