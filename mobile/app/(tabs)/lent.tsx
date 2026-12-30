@@ -1,43 +1,35 @@
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import { Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
+import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function LentLoansScreen() {
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
-  const { lentSummaries } = useLedger();
+  const router = useRouter();
+  const palette = usePalette();
+  const { lentSummaries, kpis } = useLedger();
+
+  const activeLoans = lentSummaries.filter(
+    (s) => !isLoanSettled(s.loan.status, s.position)
+  );
+  const settledLoans = lentSummaries.filter((s) =>
+    isLoanSettled(s.loan.status, s.position)
+  );
 
   if (lentSummaries.length === 0) {
     return (
-      <View style={[styles.emptyContainer, { backgroundColor: palette.background }]}>
-        <View
-          style={[
-            styles.emptyCard,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}>
-          <Text
-            style={[
-              styles.badge,
-              { color: palette.lent, backgroundColor: palette.lentBg },
-            ]}>
-            MONEY LENT
-          </Text>
-          <Text style={[styles.title, { color: palette.text }]}>
-            No lent loans yet
-          </Text>
-          <Text style={[styles.body, { color: palette.textMuted }]}>
-            Track principal disbursed, interest accrued, interest collected, and due dates for every borrower.
-          </Text>
-          <Link href="/add-loan?direction=LENT" asChild>
-            <Pressable style={StyleSheet.flatten([styles.cta, { backgroundColor: palette.lent }])}>
-              <Text style={styles.ctaText}>+ Record Lent Loan</Text>
-            </Pressable>
-          </Link>
-        </View>
+      <View style={[styles.emptyWrap, { backgroundColor: palette.background }]}>
+        <EmptyState
+          glyph="↗"
+          title="No lent loans yet"
+          description="Keep track of money given out, principal remaining, accrued interest, and repayments received."
+          actionLabel="+ Record Lent Loan"
+          actionVariant="lent"
+          onAction={() => router.push('/add-loan?direction=LENT')}
+        />
       </View>
     );
   }
@@ -45,15 +37,39 @@ export default function LentLoansScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
-      {lentSummaries.map(({ loan, person, position }) => (
-        <Link key={loan.id} href={`/loan/${loan.id}`} asChild>
-          <Pressable
-            style={StyleSheet.flatten([
-              styles.card,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ])}>
-            <View style={styles.cardHeader}>
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
+      <Card style={styles.heroCard}>
+        <Badge label={`Receivables · ${kpis.lentCount}`} tone="lent" />
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[styles.heroAmount, { color: palette.text }]}>
+          {formatINR(kpis.totalReceivablePaise)}
+        </Text>
+        <View style={styles.heroMetaRow}>
+          <Text style={[styles.meta, { color: palette.textMuted }]}>
+            Principal {formatINR(kpis.totalReceivablePrincipalPaise)}
+          </Text>
+          <Text style={[styles.meta, { color: palette.lent }]}>
+            Collected int. {formatINR(kpis.interestCollectedPaise)}
+          </Text>
+        </View>
+      </Card>
+
+      <Button
+        label="+ Record Lent Loan"
+        variant="lent"
+        onPress={() => router.push('/add-loan?direction=LENT')}
+      />
+
+      {activeLoans.map(({ loan, person, position }) => (
+        <Pressable
+          key={loan.id}
+          onPress={() => router.push(`/loan/${loan.id}`)}
+          style={({ pressed }) => [pressed && { opacity: 0.84 }]}>
+          <Card style={styles.loanCard}>
+            <View style={styles.cardTop}>
               <Text style={[styles.personName, { color: palette.text }]}>
                 {person.name}
               </Text>
@@ -61,51 +77,78 @@ export default function LentLoansScreen() {
                 {formatINR(position.totalOutstandingPaise)}
               </Text>
             </View>
-            <Text style={[styles.meta, { color: palette.textMuted }]}>
-              Principal due: {formatINR(position.principalOutstandingPaise)} · Unpaid int.:{' '}
-              {formatINR(position.interestUnpaidPaise)}
+            <View style={styles.metaGrid}>
+              <Text style={[styles.meta, { color: palette.textMuted }]}>
+                Principal due: {formatINR(position.principalOutstandingPaise)}
+              </Text>
+              <Text style={[styles.meta, { color: palette.textMuted }]}>
+                Unpaid int.: {formatINR(position.interestUnpaidPaise)}
+              </Text>
+            </View>
+            <Text style={[styles.metaMuted, { color: palette.textMuted }]}>
+              Collected int. {formatINR(position.interestPaidPaise)} · Since {loan.startDate}
             </Text>
-            <Text style={[styles.meta, { color: palette.textMuted }]}>
-              Collected int.: {formatINR(position.interestPaidPaise)} · Started {loan.startDate}
-            </Text>
-          </Pressable>
-        </Link>
+          </Card>
+        </Pressable>
       ))}
+
+      {activeLoans.length === 0 ? (
+        <Card style={styles.loanCard}>
+          <Text style={[styles.metaMuted, { color: palette.textMuted }]}>
+            No active lent loans. All previously lent loans are settled below.
+          </Text>
+        </Card>
+      ) : null}
+
+      {settledLoans.length > 0 ? (
+        <>
+          <SectionHeader
+            title="Settled Loans"
+            trailing={`${settledLoans.length} closed`}
+          />
+          {settledLoans.map(({ loan, person, position }) => (
+            <Pressable
+              key={loan.id}
+              onPress={() => router.push(`/loan/${loan.id}`)}
+              style={({ pressed }) => [pressed && { opacity: 0.84 }]}>
+              <Card style={[styles.loanCard, { opacity: 0.82 }]}>
+                <View style={styles.cardTop}>
+                  <Text style={[styles.personName, { color: palette.text }]}>
+                    {person.name}
+                  </Text>
+                  <Badge label="Settled" tone="info" />
+                </View>
+                <Text style={[styles.metaMuted, { color: palette.textMuted }]}>
+                  Repaid {formatINR(position.principalDisbursedPaise)} · Collected int.{' '}
+                  {formatINR(position.interestPaidPaise)} · Since {loan.startDate}
+                </Text>
+              </Card>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 12 },
-  emptyContainer: { flex: 1, padding: 16, justifyContent: 'center' },
-  emptyCard: { padding: 20, borderRadius: 16, borderWidth: 1, gap: 10 },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 6 },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  emptyWrap: { flex: 1, padding: Spacing.lg, justifyContent: 'center' },
+  heroCard: { padding: Spacing.xl, gap: 6 },
+  heroAmount: {
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
   },
+  heroMetaRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
+  loanCard: { gap: 6 },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   personName: { fontSize: 16, fontWeight: '700' },
-  total: { fontSize: 17, fontWeight: '800' },
-  meta: { fontSize: 12, lineHeight: 17 },
-  badge: {
-    alignSelf: 'flex-start',
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    overflow: 'hidden',
-  },
-  title: { fontSize: 18, fontWeight: '800' },
-  body: { fontSize: 14, lineHeight: 20 },
-  cta: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  ctaText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  total: { fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  metaGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  meta: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  metaMuted: { fontSize: 12, fontVariant: ['tabular-nums'] },
 });

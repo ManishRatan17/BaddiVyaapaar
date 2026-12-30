@@ -1,11 +1,27 @@
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import 'react-native-reanimated';
 
-import { useColorScheme } from '@/components/useColorScheme';
+import { ToastProvider } from '@/components/ui';
+import Colors from '@/constants/Colors';
 import { LedgerProvider } from '@/src/state/LedgerContext';
+import { SessionGate } from '@/src/auth/SessionGate';
+
+const BaddiLightTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: Colors.light.tint,
+    background: Colors.light.background,
+    card: Colors.light.surface,
+    text: Colors.light.text,
+    border: Colors.light.border,
+    notification: Colors.light.danger,
+  },
+};
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -43,27 +59,36 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav() {
-  const colorScheme = useColorScheme();
-
   return (
-    <LedgerProvider>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <Stack>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="modal"
-            options={{ presentation: 'modal', title: 'Quick Add' }}
-          />
-          <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
-          <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
-          <Stack.Screen name="add-loan" options={{ title: 'New Loan' }} />
-          <Stack.Screen
-            name="voice-draft"
-            options={{ title: 'Voice Entry (Draft)' }}
-          />
-          <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
-        </Stack>
-      </ThemeProvider>
-    </LedgerProvider>
+    <SessionGate>
+      <LedgerProvider>
+        <ToastProvider>
+          <ThemeProvider value={BaddiLightTheme}>
+            <StatusBar style="dark" />
+            <Stack
+              screenOptions={{
+                headerStyle: { backgroundColor: Colors.light.surface },
+                headerShadowVisible: false,
+                headerTintColor: Colors.light.text,
+                headerTitleStyle: {
+                  color: Colors.light.text,
+                  fontSize: 17,
+                  fontWeight: '700',
+                },
+                contentStyle: { backgroundColor: Colors.light.background },
+              }}>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="add-person" options={{ title: 'Add Person' }} />
+              <Stack.Screen name="person/[id]" options={{ title: 'Person Detail' }} />
+              <Stack.Screen name="add-loan" options={{ headerShown: false }} />
+              <Stack.Screen name="record-payment" options={{ headerShown: false }} />
+              <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
+              <Stack.Screen name="transactions" options={{ title: 'Transactions' }} />
+              <Stack.Screen name="accounts" options={{ title: 'Balances' }} />
+            </Stack>
+          </ThemeProvider>
+        </ToastProvider>
+      </LedgerProvider>
+    </SessionGate>
   );
 }

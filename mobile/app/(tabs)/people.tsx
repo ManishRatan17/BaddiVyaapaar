@@ -1,23 +1,22 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Button,
+  Card,
+  CloudStatusBanner,
+  EmptyState,
+  GhostPillNotice,
+  usePalette,
+} from '@/components/ui';
+import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function PeopleScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
   const { people, lentSummaries, borrowedSummaries } = useLedger();
   const [search, setSearch] = useState('');
 
@@ -30,7 +29,9 @@ export default function PeopleScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner />
       <View style={styles.topRow}>
         <TextInput
           value={search}
@@ -46,82 +47,82 @@ export default function PeopleScreen() {
             },
           ]}
         />
-        <Pressable
+        <Button
+          label="+ Add"
           onPress={() => router.push('/add-person')}
-          style={[styles.addBtn, { backgroundColor: palette.tint }]}>
-          <Text style={styles.addBtnText}>+ New</Text>
-        </Pressable>
+          style={styles.addBtn}
+        />
       </View>
 
       {filtered.length === 0 ? (
-        <View
-          style={[
-            styles.emptyCard,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}>
-          <Text style={[styles.title, { color: palette.text }]}>
-            {people.length === 0 ? 'No people added yet' : 'No matching contacts'}
-          </Text>
-          <Text style={[styles.body, { color: palette.textMuted }]}>
-            A person can be a borrower, a lender, or both. Lent and borrowed obligations always stay separate.
-          </Text>
-          <Pressable
-            onPress={() => router.push('/add-person')}
-            style={[styles.cta, { backgroundColor: palette.tint }]}>
-            <Text style={styles.ctaText}>+ Add Person</Text>
-          </Pressable>
-        </View>
+        people.length === 0 ? (
+          <EmptyState
+            glyph="☺"
+            title="No people added yet"
+            description="A person can be a borrower, a lender, or both. Separate obligations always stay crystal clear."
+            actionLabel="+ Add Person"
+            onAction={() => router.push('/add-person')}
+          />
+        ) : (
+          <GhostPillNotice
+            title="Person Not Found"
+            subtitle={`No contact matches "${search.trim()}"`}
+            actionLabel="+ Add Person"
+            onAction={() => router.push('/add-person')}
+          />
+        )
       ) : (
-        filtered.map((person) => {
-          const lentLoans = lentSummaries.filter((s) => s.person.id === person.id);
-          const borrowedLoans = borrowedSummaries.filter(
-            (s) => s.person.id === person.id
-          );
-          const lentTotal = lentLoans.reduce(
-            (acc, s) => acc + s.position.totalOutstandingPaise,
-            0n
-          );
-          const borrowedTotal = borrowedLoans.reduce(
-            (acc, s) => acc + s.position.totalOutstandingPaise,
-            0n
-          );
+        <Card padded={false}>
+          {filtered.map((person, idx) => {
+            const lentLoans = lentSummaries.filter((s) => s.person.id === person.id);
+            const borrowedLoans = borrowedSummaries.filter((s) => s.person.id === person.id);
+            const lentTotal = lentLoans.reduce(
+              (acc, s) => acc + s.position.totalOutstandingPaise,
+              0n
+            );
+            const borrowedTotal = borrowedLoans.reduce(
+              (acc, s) => acc + s.position.totalOutstandingPaise,
+              0n
+            );
 
-          return (
-            <Pressable
-              key={person.id}
-              onPress={() => router.push(`/person/${person.id}`)}
-              style={({ pressed }) => [
-                styles.card,
-                {
-                  backgroundColor: palette.card,
-                  borderColor: palette.border,
-                  opacity: pressed ? 0.78 : 1,
-                },
-              ]}>
-              <View style={styles.cardHeader}>
-                <Text style={[styles.name, { color: palette.text }]}>
-                  {person.name}
-                </Text>
-                <Text style={[styles.meta, { color: palette.textMuted }]}>
-                  {lentLoans.length + borrowedLoans.length} loan(s) →
-                </Text>
-              </View>
-              {person.phone ? (
-                <Text style={[styles.meta, { color: palette.textMuted }]}>
-                  {person.phone}
-                </Text>
-              ) : null}
-              <View style={styles.balances}>
-                <Text style={[styles.metaBold, { color: palette.lent }]}>
-                  Owes me: {formatINR(lentTotal)}
-                </Text>
-                <Text style={[styles.metaBold, { color: palette.borrowed }]}>
-                  I owe: {formatINR(borrowedTotal)}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        })
+            return (
+              <Pressable
+                key={person.id}
+                onPress={() => router.push(`/person/${person.id}`)}
+                style={({ pressed }) => [
+                  styles.personRow,
+                  idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                  pressed && { backgroundColor: palette.surfaceSubtle },
+                ]}>
+                <View style={[styles.avatar, { backgroundColor: palette.tintSoft }]}>
+                  <Text style={[styles.avatarText, { color: palette.tint }]}>
+                    {person.name.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+
+                <View style={styles.info}>
+                  <Text style={[styles.name, { color: palette.text }]}>
+                    {person.name}
+                  </Text>
+                  <Text style={[styles.meta, { color: palette.textMuted }]}>
+                    {person.phone ? `${person.phone} · ` : ''}
+                    {lentLoans.length + borrowedLoans.length} loan(s)
+                  </Text>
+                  <View style={styles.balanceRow}>
+                    <Text style={[styles.balance, { color: palette.lent }]}>
+                      Owes me {formatINR(lentTotal)}
+                    </Text>
+                    <Text style={[styles.balance, { color: palette.borrowed }]}>
+                      I owe {formatINR(borrowedTotal)}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={[styles.chevron, { color: palette.textMuted }]}>›</Text>
+              </Pressable>
+            );
+          })}
+        </Card>
       )}
     </ScrollView>
   );
@@ -129,41 +130,36 @@ export default function PeopleScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 12 },
-  topRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  topRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'center' },
   search: {
     flex: 1,
+    minHeight: 48,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: Radius.md,
     paddingHorizontal: 14,
-    paddingVertical: 10,
     fontSize: 15,
   },
-  addBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
-  emptyCard: { padding: 20, borderRadius: 16, borderWidth: 1, gap: 10 },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 6 },
-  cardHeader: {
+  addBtn: { paddingHorizontal: 16 },
+  personRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 14,
+    gap: Spacing.md,
   },
-  name: { fontSize: 16, fontWeight: '700' },
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 16, fontWeight: '800' },
+  info: { flex: 1, gap: 2 },
+  name: { fontSize: 15, fontWeight: '700' },
   meta: { fontSize: 12 },
-  metaBold: { fontSize: 12, fontWeight: '700' },
-  balances: { flexDirection: 'row', gap: 16, marginTop: 4 },
-  title: { fontSize: 18, fontWeight: '800' },
-  body: { fontSize: 14, lineHeight: 20 },
-  cta: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  ctaText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  balanceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 3 },
+  balance: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  chevron: { fontSize: 22, fontWeight: '400' },
 });

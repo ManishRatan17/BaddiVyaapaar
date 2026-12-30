@@ -1,37 +1,102 @@
-const tintColorLight = '#0F766E';
-const tintColorDark = '#2DD4BF';
+export interface Palette {
+  background: string;
+  surface: string;
+  surfaceSubtle: string;
+  card: string;
+  border: string;
+  borderStrong: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  tint: string;
+  tintSoft: string;
+  tabIconDefault: string;
+  tabIconSelected: string;
+  lent: string;
+  lentBg: string;
+  borrowed: string;
+  borrowedBg: string;
+  info: string;
+  infoBg: string;
+  danger: string;
+  dangerBg: string;
+  shadow: string;
+}
 
-export default {
-  light: {
-    text: '#0F172A',
-    textMuted: '#64748B',
-    background: '#F8FAFC',
-    card: '#FFFFFF',
-    border: '#E2E8F0',
-    tint: tintColorLight,
-    tabIconDefault: '#94A3B8',
-    tabIconSelected: tintColorLight,
-    lent: '#0F766E',
-    lentBg: '#CCFBF1',
-    borrowed: '#B45309',
-    borrowedBg: '#FEF3C7',
-    danger: '#DC2626',
-    dangerBg: '#FEE2E2',
-  },
-  dark: {
-    text: '#F8FAFC',
-    textMuted: '#94A3B8',
-    background: '#0F172A',
-    card: '#1E293B',
-    border: '#334155',
-    tint: tintColorDark,
-    tabIconDefault: '#64748B',
-    tabIconSelected: tintColorDark,
-    lent: '#2DD4BF',
-    lentBg: '#115E59',
-    borrowed: '#FBBF24',
-    borrowedBg: '#78350F',
-    danger: '#F87171',
-    dangerBg: '#7F1D1D',
-  },
+const light: Palette = {
+  background: '#FAF9F7',
+  surface: '#FFFFFF',
+  surfaceSubtle: '#F3F2EF',
+  card: '#FFFFFF',
+  border: '#E8E6E1',
+  borderStrong: '#D5D1C8',
+  text: '#141517',
+  textSecondary: '#3F444D',
+  textMuted: '#6B7280',
+  tint: '#0B6B53',
+  tintSoft: '#E7F5F0',
+  tabIconDefault: '#9CA3AF',
+  tabIconSelected: '#0B6B53',
+  lent: '#0B6B53',
+  lentBg: '#E7F5F0',
+  borrowed: '#B45309',
+  borrowedBg: '#FEF3E2',
+  info: '#1D4ED8',
+  infoBg: '#EFF6FF',
+  danger: '#BE123C',
+  dangerBg: '#FEECEC',
+  shadow: '#141517',
 };
+
+const dark: Palette = {
+  background: '#0B0F14',
+  surface: '#141920',
+  surfaceSubtle: '#1D242E',
+  card: '#141920',
+  border: '#252E3A',
+  borderStrong: '#334155',
+  text: '#F3F4F6',
+  textSecondary: '#D1D5DB',
+  textMuted: '#9CA3AF',
+  tint: '#34D399',
+  tintSoft: '#0E2E24',
+  tabIconDefault: '#6B7280',
+  tabIconSelected: '#34D399',
+  lent: '#34D399',
+  lentBg: '#0E2E24',
+  borrowed: '#FBBF24',
+  borrowedBg: '#3B2608',
+  info: '#60A5FA',
+  infoBg: '#172554',
+  danger: '#F87171',
+  dangerBg: '#3B1111',
+  shadow: '#000000',
+};
+
+export const Spacing = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32,
+} as const;
+
+export const Radius = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  pill: 999,
+} as const;
+
+export const CardShadow = {
+  shadowColor: '#0F172A',
+  shadowOffset: { width: 0, height: 2 },
+  shadowOpacity: 0.045,
+  shadowRadius: 8,
+  elevation: 2,
+} as const;
+
+export default { light, dark };

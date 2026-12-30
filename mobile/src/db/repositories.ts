@@ -5,6 +5,8 @@ import type {
   RatePeriodChange,
 } from '../domain/types.ts';
 import type {
+  AccountRecord,
+  CreateAccountInput,
   CreateLoanInput,
   CreatePersonInput,
   LoanRecord,
@@ -28,6 +30,8 @@ interface PersonRow {
   address: string | null;
   notes: string | null;
   archived: number;
+  deleted_at_utc: string | null;
+  version: number;
   created_at_utc: string;
   updated_at_utc: string;
 }
@@ -40,6 +44,34 @@ function mapPerson(row: PersonRow): PersonRecord {
     address: row.address,
     notes: row.notes,
     archived: row.archived === 1,
+    deletedAtUtc: row.deleted_at_utc ?? null,
+    version: Number(row.version ?? 1),
+    createdAtUtc: row.created_at_utc,
+    updatedAtUtc: row.updated_at_utc,
+  };
+}
+
+interface AccountRow {
+  id: string;
+  name: string;
+  type: AccountRecord['type'];
+  exact_opening: string;
+  archived: number;
+  deleted_at_utc: string | null;
+  version: number;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+function mapAccount(row: AccountRow): AccountRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    openingBalancePaise: toBigInt(row.exact_opening),
+    archived: row.archived === 1,
+    deletedAtUtc: row.deleted_at_utc ?? null,
+    version: Number(row.version ?? 1),
     createdAtUtc: row.created_at_utc,
     updatedAtUtc: row.updated_at_utc,
   };
@@ -51,13 +83,16 @@ interface LoanRow {
   direction: LoanRecord['direction'];
   status: LoanRecord['status'];
   currency: 'INR';
-  agreed_principal_paise: number | bigint;
+  exact_principal: string;
   interest_method: LoanRecord['interestMethod'];
   day_count_convention: LoanRecord['dayCountConvention'];
+  calendar_month_proration: number;
   include_start_date: number;
   start_date: string;
   maturity_date: string | null;
   notes: string | null;
+  deleted_at_utc: string | null;
+  version: number;
   created_at_utc: string;
   updated_at_utc: string;
 }
@@ -69,13 +104,16 @@ function mapLoan(row: LoanRow): LoanRecord {
     direction: row.direction,
     status: row.status,
     currency: row.currency,
-    agreedPrincipalPaise: toBigInt(row.agreed_principal_paise),
+    agreedPrincipalPaise: toBigInt(row.exact_principal),
     interestMethod: row.interest_method,
     dayCountConvention: row.day_count_convention,
+    calendarMonthProration: row.calendar_month_proration === 1,
     includeStartDate: row.include_start_date === 1,
     startDate: row.start_date,
     maturityDate: row.maturity_date,
     notes: row.notes,
+    deletedAtUtc: row.deleted_at_utc ?? null,
+    version: Number(row.version ?? 1),
     createdAtUtc: row.created_at_utc,
     updatedAtUtc: row.updated_at_utc,
   };
@@ -83,7 +121,7 @@ function mapLoan(row: LoanRow): LoanRecord {
 
 interface RatePeriodRow {
   effective_from: string;
-  rate_ppm: number | bigint;
+  rate_ppm: string;
   rate_period: RatePeriodChange['ratePeriod'];
 }
 
@@ -91,6 +129,7 @@ interface TransactionRow {
   id: string;
   event_type: LedgerEvent['type'];
   effective_date: string;
+  recorded_at_utc: string;
   reverses_event_id: string | null;
   payment_method: LedgerEvent['paymentMethod'] | null;
   reference_no: string | null;
@@ -101,7 +140,7 @@ interface AllocationRow {
   transaction_id: string;
   loan_id: string;
   component: LedgerAllocation['component'];
-  amount_paise: number | bigint;
+  amount_paise: string;
 }
 
 export interface SyncOutboxRecord {
@@ -115,24 +154,14 @@ export interface SyncOutboxRecord {
 }
 
 export function createRepositories(db: SqlExecutor) {
-  const enqueueOutbox = async (
-    tx: SqlExecutor,
-    params: { entityType: string; entityId: string; payload: unknown; createdAtUtc: string }
-  ) => {
-    await tx.run(
-      `INSERT INTO sync_outbox (id, entity_type, entity_id, payload_json, status, attempts, created_at_utc)
-       VALUES (?, ?, ?, ?, 'PENDING', 0, ?);`,
-      [
-        `outbox-${params.entityType}-${params.entityId}`,
-        params.entityType,
-        params.entityId,
-        JSON.stringify(params.payload),
-        params.createdAtUtc,
-      ]
-    );
-  };
-
   const outbox = {
+    async countLegacyPending(): Promise<number> {
+      const row = await db.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM sync_outbox WHERE status IN ('PENDING', 'FAILED');"
+      );
+      return Number(row?.cnt ?? 0);
+    },
+
     async listPending(limit = 50): Promise<SyncOutboxRecord[]> {
       const rows = await db.all<{
         id: string;
@@ -197,20 +226,6 @@ export function createRepositories(db: SqlExecutor) {
             ts,
           ]
         );
-        await enqueueOutbox(tx, {
-          entityType: 'person',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            name: input.name.trim(),
-            phone: input.phone ?? null,
-            address: input.address ?? null,
-            notes: input.notes ?? null,
-            archived: false,
-            updatedAtUtc: ts,
-          },
-        });
       });
       const created = await this.getById(input.id);
       if (!created) throw new Error('Failed to load newly created person.');
@@ -226,7 +241,7 @@ export function createRepositories(db: SqlExecutor) {
       const clauses: string[] = [];
       const params: string[] = [];
 
-      if (!includeArchived) clauses.push('archived = 0');
+      if (!includeArchived) clauses.push('archived = 0 AND deleted_at_utc IS NULL');
       if (search && search.trim().length > 0) {
         clauses.push('name LIKE ?');
         params.push(`%${search.trim()}%`);
@@ -238,6 +253,57 @@ export function createRepositories(db: SqlExecutor) {
         params
       );
       return rows.map(mapPerson);
+    },
+
+    async softDelete(id: string): Promise<void> {
+      const ts = nowUtc();
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `UPDATE people
+           SET archived = 1, deleted_at_utc = ?, updated_at_utc = ?, version = version + 1
+           WHERE id = ? AND deleted_at_utc IS NULL;`,
+          [ts, ts, id]
+        );
+        const updated = await tx.get<PersonRow>('SELECT * FROM people WHERE id = ?;', [id]);
+        if (updated) {
+          await tx.run(
+            `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
+             VALUES (?, 'local', 'SOFT_DELETE', 'person', ?, 'Archived/soft-deleted', ?);`,
+            [`audit-del-person-${id}-${ts}`, id, ts]
+          );
+        }
+      });
+    },
+  };
+
+  const accounts = {
+    async create(input: CreateAccountInput): Promise<AccountRecord> {
+      const ts = nowUtc();
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO accounts (
+            id, name, type, opening_balance_paise, archived, deleted_at_utc,
+            version, created_at_utc, updated_at_utc
+          ) VALUES (?, ?, ?, ?, 0, NULL, 1, ?, ?);`,
+          [input.id, input.name.trim(), input.type, input.openingBalancePaise.toString(), ts, ts]
+        );
+      });
+      const created = await this.getById(input.id);
+      if (!created) throw new Error('Failed to load newly created account.');
+      return created;
+    },
+
+    async getById(id: string): Promise<AccountRecord | null> {
+      const row = await db.get<AccountRow>('SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts WHERE id = ?;', [id]);
+      return row ? mapAccount(row) : null;
+    },
+
+    async list(includeArchived = false): Promise<AccountRecord[]> {
+      const where = includeArchived ? '' : 'WHERE archived = 0 AND deleted_at_utc IS NULL';
+      const rows = await db.all<AccountRow>(
+        `SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts ${where} ORDER BY name ASC;`
+      );
+      return rows.map(mapAccount);
     },
   };
 
@@ -254,11 +320,26 @@ export function createRepositories(db: SqlExecutor) {
       if (input.type === 'REVERSAL' && !input.reversesEventId) {
         throw new Error('REVERSAL transactions must specify reversesEventId.');
       }
+      if (input.type !== 'REVERSAL' && input.reversesEventId) {
+        throw new Error('Only REVERSAL transactions may specify reversesEventId.');
+      }
+      if (input.type === 'REVERSAL' && input.allocations.length > 0) {
+        throw new Error('REVERSAL transactions cannot contain allocations.');
+      }
 
+      let allocationSumPaise = 0n;
       for (const alloc of input.allocations) {
         if (alloc.amountPaise < 0n) {
           throw new Error('Negative allocation amounts are forbidden.');
         }
+        allocationSumPaise += alloc.amountPaise;
+      }
+
+      const totalAmountPaise = input.totalAmountPaise ?? allocationSumPaise;
+      if (totalAmountPaise !== allocationSumPaise) {
+        throw new Error(
+          `Allocation mismatch: expected total ${totalAmountPaise} paise, got ${allocationSumPaise} paise.`
+        );
       }
 
       const execute = async (tx: SqlExecutor) => {
@@ -274,14 +355,15 @@ export function createRepositories(db: SqlExecutor) {
         await tx.run(
           `INSERT INTO transactions (
             id, idempotency_key, event_type, effective_date, recorded_at_utc,
-            payment_method, reference_no, note, source_device, reverses_event_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            total_amount_paise, payment_method, reference_no, note, source_device, reverses_event_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             input.id,
             input.idempotencyKey,
             input.type,
             input.effectiveDate,
             ts,
+            totalAmountPaise.toString(),
             input.paymentMethod ?? null,
             input.referenceNo ?? null,
             input.note ?? null,
@@ -320,31 +402,6 @@ export function createRepositories(db: SqlExecutor) {
           ]
         );
 
-        await enqueueOutbox(tx, {
-          entityType: 'transaction',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            idempotencyKey: input.idempotencyKey,
-            type: input.type,
-            effectiveDate: input.effectiveDate,
-            recordedAtUtc: ts,
-            paymentMethod: input.paymentMethod ?? null,
-            referenceNo: input.referenceNo ?? null,
-            note: input.note ?? null,
-            sourceDevice: input.sourceDevice ?? 'local',
-            reversesEventId: input.reversesEventId ?? null,
-            allocations: input.allocations.map((a) => ({
-              id: a.id,
-              loanId: a.loanId,
-              accountId: a.accountId ?? null,
-              component: a.component,
-              amountPaise: a.amountPaise.toString(),
-            })),
-          },
-        });
-
         return { posted: true, eventId: input.id };
       };
 
@@ -352,28 +409,10 @@ export function createRepositories(db: SqlExecutor) {
       return inTransaction ? execute(executor) : executor.withTransaction(execute);
     },
 
-    async reverseTransaction(params: {
-      reversalId: string;
-      idempotencyKey: string;
-      reversesEventId: string;
-      effectiveDate: string;
-      reason: string;
-    }): Promise<{ posted: boolean; eventId: string }> {
-      return this.postTransaction({
-        id: params.reversalId,
-        idempotencyKey: params.idempotencyKey,
-        type: 'REVERSAL',
-        effectiveDate: params.effectiveDate,
-        reversesEventId: params.reversesEventId,
-        note: params.reason,
-        allocations: [],
-      });
-    },
-
     async listEventsForLoan(loanId: string): Promise<LedgerEvent[]> {
       const txRows = await db.all<TransactionRow>(
-        `SELECT DISTINCT t.id, t.event_type, t.effective_date, t.reverses_event_id,
-                t.payment_method, t.reference_no, t.note
+        `SELECT DISTINCT t.id, t.event_type, t.effective_date, t.recorded_at_utc,
+                t.reverses_event_id, t.payment_method, t.reference_no, t.note
          FROM transactions t
          LEFT JOIN transaction_allocations a ON a.transaction_id = t.id
          WHERE a.loan_id = ?
@@ -387,7 +426,7 @@ export function createRepositories(db: SqlExecutor) {
       if (txRows.length === 0) return [];
 
       const allocRows = await db.all<AllocationRow>(
-        `SELECT transaction_id, loan_id, component, amount_paise
+        `SELECT transaction_id, loan_id, component, CAST(amount_paise AS TEXT) AS amount_paise
          FROM transaction_allocations
          WHERE loan_id = ?;`,
         [loanId]
@@ -408,6 +447,7 @@ export function createRepositories(db: SqlExecutor) {
         id: row.id,
         type: row.event_type,
         effectiveDate: row.effective_date,
+        recordedAtUtc: row.recorded_at_utc,
         reversesEventId: row.reverses_event_id ?? undefined,
         paymentMethod: row.payment_method ?? undefined,
         referenceNo: row.reference_no ?? undefined,
@@ -456,33 +496,6 @@ export function createRepositories(db: SqlExecutor) {
           ]
         );
 
-        await enqueueOutbox(tx, {
-          entityType: 'loan',
-          entityId: input.id,
-          createdAtUtc: ts,
-          payload: {
-            id: input.id,
-            personId: input.personId,
-            direction: input.direction,
-            status: 'ACTIVE',
-            currency: 'INR',
-            agreedPrincipalPaise: input.agreedPrincipalPaise.toString(),
-            interestMethod: input.interestMethod,
-            dayCountConvention: input.dayCountConvention,
-            includeStartDate: input.includeStartDate !== false,
-            startDate: input.startDate,
-            maturityDate: input.maturityDate ?? null,
-            notes: input.notes ?? null,
-            updatedAtUtc: ts,
-            initialRatePeriod: {
-              id: input.ratePeriodId,
-              effectiveFrom: input.startDate,
-              ratePpm: input.initialRatePpm.toString(),
-              ratePeriod: input.initialRatePeriod,
-            },
-          },
-        });
-
         if (input.initialDisbursement) {
           const d = input.initialDisbursement;
           await ledger.postTransaction(
@@ -497,6 +510,7 @@ export function createRepositories(db: SqlExecutor) {
                 {
                   id: `alloc-${d.eventId}-principal`,
                   loanId: input.id,
+                  accountId: d.accountId,
                   component: 'PRINCIPAL',
                   amountPaise: d.amountPaise,
                 },
@@ -514,13 +528,13 @@ export function createRepositories(db: SqlExecutor) {
     },
 
     async getById(id: string): Promise<LoanRecord | null> {
-      const row = await db.get<LoanRow>('SELECT * FROM loans WHERE id = ?;', [id]);
+      const row = await db.get<LoanRow>('SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE id = ?;', [id]);
       return row ? mapLoan(row) : null;
     },
 
     async listByDirection(direction: LoanRecord['direction']): Promise<LoanRecord[]> {
       const rows = await db.all<LoanRow>(
-        'SELECT * FROM loans WHERE direction = ? ORDER BY start_date DESC;',
+        'SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE direction = ? ORDER BY start_date DESC;',
         [direction]
       );
       return rows.map(mapLoan);
@@ -559,20 +573,6 @@ export function createRepositories(db: SqlExecutor) {
             ts,
           ]
         );
-        await enqueueOutbox(tx, {
-          entityType: 'rate_period',
-          entityId: params.id,
-          createdAtUtc: ts,
-          payload: {
-            id: params.id,
-            loanId: params.loanId,
-            effectiveFrom: params.effectiveFrom,
-            ratePpm: params.ratePpm.toString(),
-            ratePeriod: params.ratePeriod,
-            reason: params.reason ?? null,
-            createdAtUtc: ts,
-          },
-        });
       });
     },
 
@@ -581,7 +581,7 @@ export function createRepositories(db: SqlExecutor) {
       if (!loan) return null;
 
       const rateRows = await db.all<RatePeriodRow>(
-        `SELECT effective_from, rate_ppm, rate_period
+        `SELECT effective_from, CAST(rate_ppm AS TEXT) AS rate_ppm, rate_period
          FROM loan_rate_periods
          WHERE loan_id = ?
          ORDER BY effective_from ASC;`,
@@ -595,6 +595,7 @@ export function createRepositories(db: SqlExecutor) {
         agreedPrincipalPaise: loan.agreedPrincipalPaise,
         interestMethod: loan.interestMethod,
         dayCountConvention: loan.dayCountConvention,
+        calendarMonthProration: loan.calendarMonthProration,
         includeStartDate: loan.includeStartDate,
         ratePeriods: rateRows.map((r) => ({
           effectiveFrom: r.effective_from,
@@ -605,5 +606,5 @@ export function createRepositories(db: SqlExecutor) {
     },
   };
 
-  return { people, loans, ledger, outbox };
+  return { people, accounts, loans, ledger, outbox };
 }

@@ -1,11 +1,48 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AppState, Platform } from 'react-native';
+import {apiBase as API_BASE_URL,useSession} from '@/src/auth/SessionGate';
 
+import {
+  ApiError,
+  createLedgerApiClient,
+  type LedgerApiClient,
+  type ServerAccountReconciliationResponse,
+} from '@/src/api/ledgerApiClient';
+import {
+  getCacheMetadata,
+  ensureCacheOwner,
+  isCacheStale,
+  replaceReadCacheAtomically,
+} from '@/src/db/cache';
 import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
 import { runMigrations } from '@/src/db/migrate';
+import { readHistory,type HistoryEntry } from '@/src/db/history';
 import { createRepositories } from '@/src/db/repositories';
-import type { LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
-import { computeLoanPosition } from '@/src/domain/interestEngine';
+import type {
+  AccountRecord,
+  LoanRecord,
+  PersonRecord,
+  SqlExecutor,
+} from '@/src/db/types';
+import { assertNotFutureDate } from '@/src/domain/dates';
+import {
+  computeLoanPosition,
+  validateRepaymentAgainstPosition,
+} from '@/src/domain/interestEngine';
+import { deriveLoanStatus, isLoanSettled } from '@/src/domain/settlement';
+import {
+  assertOnOrAfterDate,
+  validateIndianPhone,
+  validateInterestRate,
+} from '@/src/domain/validations';
 import type {
   DayCountConvention,
   Direction,
@@ -20,6 +57,8 @@ import type {
   RatePpm,
 } from '@/src/domain/types';
 import { getTodayLocalDate, makeId } from '@/src/utils/id';
+
+export type ConnectionStatus = 'checking' | 'online' | 'offline';
 
 export interface LoanSummary {
   loan: LoanRecord;
@@ -71,16 +110,43 @@ export interface RecordPaymentFormInput {
   unallocatedCreditPaise: Paise;
 }
 
+export interface AuthoritativeReportTotals {
+  asOf: LocalDate;
+  LENT: {
+    principalPaise: Paise;
+    interestPaise: Paise;
+    totalDuePaise: Paise;
+  };
+  BORROWED: {
+    principalPaise: Paise;
+    interestPaise: Paise;
+    totalDuePaise: Paise;
+  };
+}
+
 interface LedgerContextValue {
   ready: boolean;
   error: string | null;
   isWebFallback: boolean;
+  connectionStatus: ConnectionStatus;
+  isOnline: boolean;
+  isApiConfigured: boolean;
+  isSyncing: boolean;
+  isStale: boolean;
+  lastSyncedAtUtc: string | null;
+  syncError: string | null;
+  legacyPendingCount: number;
+  serverReportTotals: AuthoritativeReportTotals | null;
+  accountReconciliation: ServerAccountReconciliationResponse | null;
+  history: HistoryEntry[];
   people: PersonRecord[];
+  accounts: AccountRecord[];
   lentSummaries: LoanSummary[];
   borrowedSummaries: LoanSummary[];
   kpis: DashboardKPIs;
   getLoanSummary: (loanId: string) => LoanSummary | undefined;
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
+  softDeletePerson: (personId: string) => Promise<void>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
   addPrincipalTopUp: (params: {
@@ -98,8 +164,8 @@ interface LedgerContextValue {
     ratePeriod: RatePeriod;
     reason?: string;
   }) => Promise<void>;
-  reversePayment: (params: { loanId: string; eventId: string; reason: string }) => Promise<void>;
   refresh: () => Promise<void>;
+  refreshFromServer: () => Promise<boolean>;
 }
 
 const EMPTY_KPIS: DashboardKPIs = {
@@ -117,29 +183,82 @@ const EMPTY_KPIS: DashboardKPIs = {
   borrowedCount: 0,
 };
 
+const RECONNECT_POLL_MS = 15_000;
+
+
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
+  const {user,getToken}=useSession();
+  const currentSnapshot=useRef<string|undefined>(undefined);
   const executorRef = useRef<SqlExecutor | null>(null);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [people, setPeople] = useState<PersonRecord[]>([]);
-  const [summaries, setSummaries] = useState<LoanSummary[]>([]);
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
+  const apiClient = useMemo<LedgerApiClient | null>(() => {
+    if (!API_BASE_URL) return null;
+    return createLedgerApiClient({
+      baseUrl: API_BASE_URL,
+      getAuthToken:getToken,
+      refreshAuthToken:getToken,
+    });
+  }, [getToken]);
+
+  const isApiConfigured = apiClient !== null;
   const isWebFallback = Platform.OS === 'web';
 
-  const loadAll = useCallback(async (executor: SqlExecutor) => {
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
+    isApiConfigured ? 'checking' : 'offline'
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAtUtc, setLastSyncedAtUtc] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [legacyPendingCount, setLegacyPendingCount] = useState(0);
+
+  const [people, setPeople] = useState<PersonRecord[]>([]);
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [history,setHistory]=useState<HistoryEntry[]>([]);
+  const [summaries, setSummaries] = useState<LoanSummary[]>([]);
+  const [serverReportTotals, setServerReportTotals] =
+    useState<AuthoritativeReportTotals | null>(null);
+  const [accountReconciliation, setAccountReconciliation] =
+    useState<ServerAccountReconciliationResponse | null>(null);
+
+  const isOnline = connectionStatus === 'online' && isApiConfigured;
+  const isStale = useMemo(
+    () => !isOnline || isCacheStale(lastSyncedAtUtc),
+    [isOnline, lastSyncedAtUtc]
+  );
+
+  /**
+   * Read-only hydration from local SQLite cache.
+   * Never mutates financial records or writes to `sync_outbox`.
+   */
+  const loadFromCache = useCallback(async (executor: SqlExecutor) => {
     const repos = createRepositories(executor);
     const asOfDate = getTodayLocalDate();
 
-    const [allPeople, lentLoans, borrowedLoans] = await Promise.all([
-      repos.people.list(),
+    const [
+      allPeopleIncludingDeleted,
+      activeAccounts,
+      lentLoans,
+      borrowedLoans,
+      cacheMeta,
+    ] = await Promise.all([
+      repos.people.list(undefined, true),
+      repos.accounts.list(),
       repos.loans.listByDirection('LENT'),
       repos.loans.listByDirection('BORROWED'),
+      getCacheMetadata(executor),
     ]);
 
     const peopleMap = new Map<string, PersonRecord>();
-    for (const p of allPeople) peopleMap.set(p.id, p);
+    for (const p of allPeopleIncludingDeleted) peopleMap.set(p.id, p);
+
+    const activePeople = allPeopleIncludingDeleted.filter(
+      (p) => !p.archived && !p.deletedAtUtc
+    );
 
     const allLoans = [...lentLoans, ...borrowedLoans];
     const nextSummaries: LoanSummary[] = [];
@@ -153,8 +272,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (!terms) continue;
       const position = computeLoanPosition(terms, events, asOfDate);
+      const effectiveStatus = deriveLoanStatus(loan.status, position);
       nextSummaries.push({
-        loan,
+        loan:
+          effectiveStatus === loan.status
+            ? loan
+            : { ...loan, status: effectiveStatus },
         person,
         position,
         events,
@@ -162,32 +285,130 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    setPeople(allPeople);
+    const cachedReport=await executor.get<{report:string}>('SELECT report FROM balance_snapshot WHERE id=1');
+    setAccountReconciliation(cachedReport?JSON.parse(cachedReport.report):null);
+    setHistory(await readHistory(executor));
+    setPeople(activePeople);
+    setAccounts(activeAccounts);
     setSummaries(nextSummaries);
+    setLastSyncedAtUtc(cacheMeta.lastSyncedAtUtc);
+    setLegacyPendingCount(cacheMeta.legacyPendingCount);
   }, []);
 
+  /**
+   * Fetch authoritative snapshot from the server and atomically refresh the SQLite read cache.
+   * Coalesces overlapping triggers (launch, foreground, reconnect, post-write).
+   */
+  const refreshFromServer = useCallback(async (afterWrite=false): Promise<boolean> => {
+    if (!apiClient || !executorRef.current) {
+      setConnectionStatus('offline');
+      setSyncError(
+        apiClient
+          ? null
+          : 'Cloud API URL is not configured. Running in read-only cached mode.'
+      );
+      return false;
+    }
+
+    if(afterWrite && refreshInFlightRef.current)await refreshInFlightRef.current;
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+
+    const work = (async () => {
+      setIsSyncing(true);
+      try {
+        const snapshot = await apiClient.fetchSnapshot();
+        const recon=await apiClient.fetchAccountReconciliation(snapshot.snapshot);
+        await replaceReadCacheAtomically(executorRef.current!, snapshot,recon);
+        await loadFromCache(executorRef.current!);
+        if (snapshot.reports) {
+          setServerReportTotals({
+            asOf: snapshot.reports.asOf,
+            LENT: {
+              principalPaise: BigInt(snapshot.reports.totals.LENT.principalPaise),
+              interestPaise: BigInt(snapshot.reports.totals.LENT.interestPaise),
+              totalDuePaise: BigInt(snapshot.reports.totals.LENT.totalDuePaise),
+            },
+            BORROWED: {
+              principalPaise: BigInt(snapshot.reports.totals.BORROWED.principalPaise),
+              interestPaise: BigInt(snapshot.reports.totals.BORROWED.interestPaise),
+              totalDuePaise: BigInt(snapshot.reports.totals.BORROWED.totalDuePaise),
+            },
+          });
+        }
+        currentSnapshot.current=snapshot.snapshot;
+        setConnectionStatus('online');
+        setSyncError(null);
+        return true;
+      } catch (err) {
+        const isOfflineError =
+          err instanceof ApiError && (err.isNetworkError || err.isTimeout);
+        if (isOfflineError) {
+          setConnectionStatus('offline');
+          setSyncError(err.message);
+        } else {
+          // Server reachable but returned auth/HTTP error — keep cache intact and surface truthfully.
+          setConnectionStatus('offline');
+          setSyncError(
+            err instanceof Error
+              ? err.message
+              : 'Could not refresh records from server.'
+          );
+        }
+        return false;
+      } finally {
+        setIsSyncing(false);
+        refreshInFlightRef.current = null;
+      }
+    })();
+
+    refreshInFlightRef.current = work;
+    return work;
+  }, [apiClient, loadFromCache]);
+
+  const refresh = useCallback(async () => {
+    if (isApiConfigured) {
+      await refreshFromServer();
+      return;
+    }
+    if (executorRef.current) {
+      await loadFromCache(executorRef.current);
+    }
+  }, [isApiConfigured, refreshFromServer, loadFromCache]);
+
+  // 1. Initial launch: hydrate cache immediately, then refresh from server
   useEffect(() => {
     let active = true;
 
     async function init() {
       if (isWebFallback) {
         if (active) {
-          setError('SQLite persistence runs on Android/iOS (Expo Go or Dev Build). Web preview shows empty state.');
+          setError(
+            'SQLite read cache runs on Android/iOS (Expo Go or Dev Build). Web preview shows empty state.'
+          );
           setReady(true);
         }
         return;
       }
 
       try {
-        const executor = await openExpoSqliteExecutor();
+        const executor = await openExpoSqliteExecutor('ledger-'+user.id+'.db');
         await runMigrations(executor);
+        await ensureCacheOwner(executor,user.id);
         if (!active) return;
         executorRef.current = executor;
-        await loadAll(executor);
+        await loadFromCache(executor);
         if (active) setReady(true);
+        // Trigger authoritative cloud refresh without blocking initial cached view
+        if (apiClient) {
+          void refreshFromServer();
+        }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to initialize database.');
+          setError(
+            err instanceof Error ? err.message : 'Failed to initialize local cache.'
+          );
           setReady(true);
         }
       }
@@ -196,126 +417,225 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     init();
     return () => {
       active = false;
+      executorRef.current=null;
     };
-  }, [isWebFallback, loadAll]);
+  }, [isWebFallback, loadFromCache, apiClient, refreshFromServer,user.id]);
 
-  const refresh = useCallback(async () => {
-    if (!executorRef.current) return;
-    await loadAll(executorRef.current);
-  }, [loadAll]);
+  // 2. Foreground refresh: pull latest server snapshot whenever app returns to active state
+  useEffect(() => {
+    if (!apiClient || isWebFallback) return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && executorRef.current) {
+        void refreshFromServer();
+      }
+    });
+    return () => sub.remove();
+  }, [apiClient, isWebFallback, refreshFromServer]);
+
+  // 3. Reconnect polling: while offline, probe /health and auto-refresh once back online
+  useEffect(() => {
+    if (!apiClient || isWebFallback) return;
+    const timer = setInterval(async () => {
+      if (!executorRef.current || AppState.currentState!=='active' || refreshInFlightRef.current) return;
+      try{
+        const head=await apiClient.freshness();
+        if(connectionStatus!=='online'||currentSnapshot.current!==head.snapshot)await refreshFromServer();
+      }catch{setConnectionStatus('offline');}
+    }, RECONNECT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [apiClient, isWebFallback, connectionStatus, refreshFromServer]);
+
+  const assertOnlineWrite = useCallback((): LedgerApiClient => {
+    if (!apiClient) {
+      throw new Error(
+        'Cloud API URL is not configured. Financial writes require an online server.'
+      );
+    }
+    if (connectionStatus !== 'online') {
+      throw new Error(
+        'You are offline. Connect to the internet to add or update financial records.'
+      );
+    }
+    return apiClient;
+  }, [apiClient, connectionStatus]);
+
+  const handleWriteError = useCallback((err: unknown): never => {
+    if (err instanceof ApiError && (err.isNetworkError || err.isTimeout)) {
+      setConnectionStatus('offline');
+      setSyncError(err.message);
+    }
+    throw err instanceof Error ? err : new Error('Write request failed.');
+  }, []);
 
   const addPerson = useCallback(
     async (input: { name: string; phone?: string; notes?: string }) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      const created = await repos.people.create({
-        id: makeId('person'),
-        name: input.name,
-        phone: input.phone,
-        notes: input.notes,
-      });
-      await loadAll(executorRef.current);
-      return created;
+      const client = assertOnlineWrite();
+      const trimmedName = input.name.trim();
+      if (trimmedName.length < 2) {
+        throw new Error('Name must be at least 2 characters.');
+      }
+      const phoneCheck = validateIndianPhone(input.phone);
+      if (!phoneCheck.ok) {
+        throw new Error(phoneCheck.error);
+      }
+
+      try {
+        const created = await client.createPerson(
+          {
+            name: trimmedName,
+            phone: phoneCheck.normalized,
+            notes: input.notes?.trim() || undefined,
+          },
+          makeId('idem-person')
+        );
+        await refreshFromServer(true);
+        const now = new Date().toISOString();
+        return {
+          id: created.id,
+          name: trimmedName,
+          phone: phoneCheck.normalized ?? null,
+          address: null,
+          notes: input.notes?.trim() || null,
+          archived: false,
+          deletedAtUtc: null,
+          version: Number(created.version ?? 1),
+          createdAtUtc: now,
+          updatedAtUtc: now,
+        };
+      } catch (err) {
+        return handleWriteError(err);
+      }
     },
-    [loadAll]
+    [assertOnlineWrite, refreshFromServer, handleWriteError]
   );
+
+  const softDeletePerson = useCallback(async (_personId: string) => {
+    assertOnlineWrite();
+    throw new Error(
+      'Deleting contacts is not yet supported by the cloud API. No local changes were made.'
+    );
+  }, [assertOnlineWrite]);
 
   const addLoan = useCallback(
     async (input: AddLoanFormInput) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      const loanId = makeId('loan');
-      const eventId = makeId('tx');
-      const created = await repos.loans.create({
-        id: loanId,
-        personId: input.personId,
-        direction: input.direction,
-        agreedPrincipalPaise: input.principalPaise,
-        interestMethod: input.interestMethod,
-        dayCountConvention: input.dayCountConvention,
-        startDate: input.startDate,
-        maturityDate: input.maturityDate,
-        ratePeriodId: makeId('rp'),
-        initialRatePpm: input.ratePpm,
-        initialRatePeriod: input.ratePeriod,
-        notes: input.notes,
-        initialDisbursement: {
-          eventId,
-          idempotencyKey: `idem-${eventId}`,
-          effectiveDate: input.startDate,
-          paymentMethod: input.paymentMethod,
-          referenceNo: input.referenceNo,
-          amountPaise: input.principalPaise,
-        },
-      });
-      await loadAll(executorRef.current);
-      return created;
+      const client = assertOnlineWrite();
+      assertNotFutureDate(input.startDate, getTodayLocalDate(), 'Disbursement date');
+      const rateCheck = validateInterestRate(input.ratePpm, input.ratePeriod);
+      if (!rateCheck.ok) {
+        throw new Error(rateCheck.error);
+      }
+      const targetMode = input.paymentMethod ?? 'UPI';
+
+      // Server expects monthlyRatePpm (convert annual to monthly equivalent if needed).
+      const monthlyRatePpm =
+        input.ratePeriod === 'MONTHLY'
+          ? input.ratePpm
+          : (input.ratePpm + 6n) / 12n;
+
+      try {
+        const created = await client.createLoan(
+          {
+            personId: input.personId,
+            direction: input.direction,
+            paymentMethod: targetMode,
+            effectiveDate: input.startDate,
+            amountPaise: input.principalPaise.toString(),
+            monthlyRatePpm: monthlyRatePpm.toString(),
+            maturityDate: input.maturityDate ?? null,
+            referenceNo: input.referenceNo?.trim() || undefined,
+            note: input.notes?.trim() || undefined,
+          },
+          makeId('idem-loan')
+        );
+        await refreshFromServer(true);
+        const now = new Date().toISOString();
+        const loanRecord: LoanRecord = {
+          id: created.id,
+          personId: input.personId,
+          direction: input.direction,
+          status: 'ACTIVE',
+          currency: 'INR',
+          agreedPrincipalPaise: input.principalPaise,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration: true,
+          includeStartDate: true,
+          startDate: input.startDate,
+          maturityDate: input.maturityDate ?? null,
+          notes: input.notes?.trim() || null,
+          deletedAtUtc: null,
+          version: Number(created.version ?? 1),
+          createdAtUtc: now,
+          updatedAtUtc: now,
+        };
+        return loanRecord;
+      } catch (err) {
+        return handleWriteError(err);
+      }
     },
-    [loadAll]
+    [assertOnlineWrite, refreshFromServer, handleWriteError]
   );
 
   const recordPayment = useCallback(
     async (input: RecordPaymentFormInput) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      const eventId = makeId('tx');
-      const allocations = [];
+      const client = assertOnlineWrite();
+      assertNotFutureDate(input.effectiveDate, getTodayLocalDate(), 'Payment date');
 
-      if (input.feePaise > 0n) {
-        allocations.push({
-          id: makeId('alloc'),
-          loanId: input.loanId,
-          component: 'FEE' as const,
-          amountPaise: input.feePaise,
-        });
+      const summary = summaries.find((s) => s.loan.id === input.loanId);
+      if (!summary) {
+        throw new Error('Loan not found. Please refresh and try again.');
       }
-      if (input.interestPaise > 0n) {
-        allocations.push({
-          id: makeId('alloc'),
-          loanId: input.loanId,
-          component: 'INTEREST' as const,
-          amountPaise: input.interestPaise,
-        });
-      }
-      if (input.principalPaise > 0n) {
-        allocations.push({
-          id: makeId('alloc'),
-          loanId: input.loanId,
-          component: 'PRINCIPAL' as const,
-          amountPaise: input.principalPaise,
-        });
-      }
-      if (input.unallocatedCreditPaise > 0n) {
-        allocations.push({
-          id: makeId('alloc'),
-          loanId: input.loanId,
-          component: 'UNALLOCATED_CREDIT' as const,
-          amountPaise: input.unallocatedCreditPaise,
-        });
-      }
+      assertOnOrAfterDate(
+        input.effectiveDate,
+        summary.loan.startDate,
+        'Payment date',
+        'loan start date'
+      );
 
-      if (allocations.length === 0) {
-        throw new Error('Enter at least one positive allocation amount.');
-      }
-
-      await repos.ledger.postTransaction({
-        id: eventId,
-        idempotencyKey: `idem-${eventId}`,
-        type: 'REPAYMENT',
-        effectiveDate: input.effectiveDate,
-        paymentMethod: input.paymentMethod,
-        referenceNo: input.referenceNo,
-        note: input.note,
-        allocations,
+      const validation = validateRepaymentAgainstPosition(summary.position, {
+        principalPaise: input.principalPaise,
+        interestPaise: input.interestPaise,
+        feePaise: input.feePaise,
+        unallocatedCreditPaise: input.unallocatedCreditPaise,
       });
+      if (!validation.ok) {
+        throw new Error(validation.error);
+      }
 
-      await loadAll(executorRef.current);
+      const totalPaise =
+        input.principalPaise +
+        input.interestPaise +
+        input.feePaise +
+        input.unallocatedCreditPaise;
+      if (totalPaise <= 0n) {
+        throw new Error('Enter a payment amount greater than ₹0.');
+      }
+
+      const paymentId = makeId('tx');
+      try {
+        await client.recordRepayment(
+          input.loanId,
+          {
+            paymentId,
+            expectedVersion: summary.loan.version,
+            paymentMethod: input.paymentMethod,
+            effectiveDate: input.effectiveDate,
+            amountPaise: totalPaise.toString(),
+            referenceNo: input.referenceNo?.trim() || undefined,
+            note: input.note?.trim() || undefined,
+          },
+          `idem-${paymentId}`
+        );
+        await refreshFromServer(true);
+      } catch (err) {
+        return handleWriteError(err);
+      }
     },
-    [loadAll]
+    [assertOnlineWrite, summaries, refreshFromServer, handleWriteError]
   );
 
   const addPrincipalTopUp = useCallback(
-    async (params: {
+    async (_params: {
       loanId: string;
       amountPaise: Paise;
       effectiveDate: LocalDate;
@@ -323,72 +643,28 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       referenceNo?: string;
       note?: string;
     }) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      if (params.amountPaise <= 0n) {
-        throw new Error('Top-up principal must be greater than ₹0.');
-      }
-      const repos = createRepositories(executorRef.current);
-      const eventId = makeId('tx');
-      await repos.ledger.postTransaction({
-        id: eventId,
-        idempotencyKey: `idem-${eventId}`,
-        type: 'DISBURSEMENT',
-        effectiveDate: params.effectiveDate,
-        paymentMethod: params.paymentMethod,
-        referenceNo: params.referenceNo,
-        note: params.note ?? 'Additional principal',
-        allocations: [
-          {
-            id: makeId('alloc'),
-            loanId: params.loanId,
-            component: 'PRINCIPAL',
-            amountPaise: params.amountPaise,
-          },
-        ],
-      });
-      await loadAll(executorRef.current);
+      assertOnlineWrite();
+      throw new Error(
+        'Principal top-up is not yet supported by the cloud API. Create a new loan or wait for server support.'
+      );
     },
-    [loadAll]
+    [assertOnlineWrite]
   );
 
   const changeInterestRate = useCallback(
-    async (params: {
+    async (_params: {
       loanId: string;
       effectiveFrom: LocalDate;
       ratePpm: RatePpm;
       ratePeriod: RatePeriod;
       reason?: string;
     }) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      await repos.loans.addRatePeriod({
-        id: makeId('rp'),
-        loanId: params.loanId,
-        effectiveFrom: params.effectiveFrom,
-        ratePpm: params.ratePpm,
-        ratePeriod: params.ratePeriod,
-        reason: params.reason,
-      });
-      await loadAll(executorRef.current);
+      assertOnlineWrite();
+      throw new Error(
+        'Interest rate revision is not yet supported by the cloud API. No local changes were made.'
+      );
     },
-    [loadAll]
-  );
-
-  const reversePayment = useCallback(
-    async (params: { loanId: string; eventId: string; reason: string }) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      const reversalId = makeId('rev');
-      await repos.ledger.reverseTransaction({
-        reversalId,
-        idempotencyKey: `idem-${reversalId}`,
-        reversesEventId: params.eventId,
-        effectiveDate: getTodayLocalDate(),
-        reason: params.reason,
-      });
-      await loadAll(executorRef.current);
-    },
-    [loadAll]
+    [assertOnlineWrite]
   );
 
   const lentSummaries = useMemo(
@@ -402,7 +678,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const kpis = useMemo<DashboardKPIs>(() => {
-    if (summaries.length === 0) return EMPTY_KPIS;
+    if (summaries.length === 0 && !serverReportTotals) return EMPTY_KPIS;
     let totalReceivablePrincipalPaise = 0n;
     let totalReceivableInterestUnpaidPaise = 0n;
     let interestCollectedPaise = 0n;
@@ -422,21 +698,37 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
+    // Prefer authoritative backend /api/v1/reports totals when synced online.
+    const authLent = isOnline && serverReportTotals ? serverReportTotals.LENT : null;
+    const authBorrowed = isOnline && serverReportTotals ? serverReportTotals.BORROWED : null;
+
+    const finalRecPrincipal = authLent ? authLent.principalPaise : totalReceivablePrincipalPaise;
+    const finalRecInterest = authLent ? authLent.interestPaise : totalReceivableInterestUnpaidPaise;
+    const finalRecTotal = authLent ? authLent.totalDuePaise : finalRecPrincipal + finalRecInterest;
+
+    const finalPayPrincipal = authBorrowed ? authBorrowed.principalPaise : totalPayablePrincipalPaise;
+    const finalPayInterest = authBorrowed ? authBorrowed.interestPaise : totalPayableInterestUnpaidPaise;
+    const finalPayTotal = authBorrowed ? authBorrowed.totalDuePaise : finalPayPrincipal + finalPayInterest;
+
     return {
-      asOfDate: getTodayLocalDate(),
-      totalReceivablePrincipalPaise,
-      totalReceivableInterestUnpaidPaise,
-      totalReceivablePaise: totalReceivablePrincipalPaise + totalReceivableInterestUnpaidPaise,
+      asOfDate: serverReportTotals?.asOf ?? getTodayLocalDate(),
+      totalReceivablePrincipalPaise: finalRecPrincipal,
+      totalReceivableInterestUnpaidPaise: finalRecInterest,
+      totalReceivablePaise: finalRecTotal,
       interestCollectedPaise,
-      totalPayablePrincipalPaise,
-      totalPayableInterestUnpaidPaise,
-      totalPayablePaise: totalPayablePrincipalPaise + totalPayableInterestUnpaidPaise,
+      totalPayablePrincipalPaise: finalPayPrincipal,
+      totalPayableInterestUnpaidPaise: finalPayInterest,
+      totalPayablePaise: finalPayTotal,
       interestPaidPaise,
       netInterestCashFlowPaise: interestCollectedPaise - interestPaidPaise,
-      lentCount: lentSummaries.length,
-      borrowedCount: borrowedSummaries.length,
+      lentCount: lentSummaries.filter(
+        (s) => !isLoanSettled(s.loan.status, s.position)
+      ).length,
+      borrowedCount: borrowedSummaries.filter(
+        (s) => !isLoanSettled(s.loan.status, s.position)
+      ).length,
     };
-  }, [summaries, lentSummaries.length, borrowedSummaries.length]);
+  }, [summaries, lentSummaries, borrowedSummaries, isOnline, serverReportTotals]);
 
   const getLoanSummary = useCallback(
     (loanId: string) => summaries.find((s) => s.loan.id === loanId),
@@ -448,39 +740,67 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       ready,
       error,
       isWebFallback,
+      connectionStatus,
+      isOnline,
+      isApiConfigured,
+      isSyncing,
+      isStale,
+      lastSyncedAtUtc,
+      syncError,
+      legacyPendingCount,
+      serverReportTotals,
+      accountReconciliation,
+      history,
       people,
+      accounts,
       lentSummaries,
       borrowedSummaries,
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
       changeInterestRate,
-      reversePayment,
       refresh,
+      refreshFromServer,
     }),
     [
       ready,
       error,
       isWebFallback,
+      connectionStatus,
+      isOnline,
+      isApiConfigured,
+      isSyncing,
+      isStale,
+      lastSyncedAtUtc,
+      syncError,
+      legacyPendingCount,
+      serverReportTotals,
+      accountReconciliation,
+      history,
       people,
+      accounts,
       lentSummaries,
       borrowedSummaries,
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
       changeInterestRate,
-      reversePayment,
       refresh,
+      refreshFromServer,
     ]
   );
 
-  return <LedgerContext.Provider value={value}>{children}</LedgerContext.Provider>;
+  return (
+    <LedgerContext.Provider value={value}>{children}</LedgerContext.Provider>
+  );
 }
 
 export function useLedger(): LedgerContextValue {

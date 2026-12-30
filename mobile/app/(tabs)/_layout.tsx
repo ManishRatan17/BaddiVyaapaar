@@ -1,59 +1,58 @@
-import { useRouter, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
+import { Pressable, Text } from 'react-native';
+import { useSession } from '@/src/auth/SessionGate';
 import { SymbolView } from 'expo-symbols';
-import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
-
-function QuickAddButton() {
-  const router = useRouter();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
-
-  return (
-    <Pressable
-      onPress={() => router.push('/modal')}
-      accessibilityRole="button"
-      accessibilityLabel="Add loan, person, or transaction"
-      style={({ pressed }) => [
-        styles.addButton,
-        { backgroundColor: palette.tint, opacity: pressed ? 0.75 : 1 },
-      ]}>
-      <Text style={styles.addButtonText}>+ Add</Text>
-    </Pressable>
-  );
-}
+import { usePalette } from '@/components/ui';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
+  const session=useSession();
 
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: palette.tint,
         tabBarInactiveTintColor: palette.tabIconDefault,
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+          marginTop: -2,
+        },
         tabBarStyle: {
-          backgroundColor: palette.card,
+          backgroundColor: palette.surface,
           borderTopColor: palette.border,
+          borderTopWidth: 1,
+          height: 62,
+          paddingTop: 6,
+          paddingBottom: 8,
         },
         headerStyle: {
-          backgroundColor: palette.card,
+          backgroundColor: palette.surface,
+        },
+        headerShadowVisible: false,
+        headerTitleStyle: {
+          fontSize: 18,
+          fontWeight: '700',
+          color: palette.text,
+          letterSpacing: -0.3,
         },
         headerTintColor: palette.text,
         headerShown: useClientOnlyValue(false, true),
-        headerRight: () => <QuickAddButton />,
       }}>
       <Tabs.Screen
         name="index"
         options={{
           title: 'Home',
+          headerTitle: 'BaddiVyaapaar',
+          headerRight:()=> <Pressable accessibilityRole="button" accessibilityLabel={'Sign out '+session.user.email}
+             style={{padding:12}} onPress={()=>void session.logout()}><Text style={{color:palette.tint,fontWeight:'600'}}>Sign out</Text></Pressable>,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{ ios: 'house.fill', android: 'home', web: 'home' }}
               tintColor={color}
-              size={24}
+              size={22}
             />
           ),
         }}
@@ -62,6 +61,7 @@ export default function TabLayout() {
         name="lent"
         options={{
           title: 'Lent',
+          headerTitle: 'Money Lent',
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
@@ -70,7 +70,7 @@ export default function TabLayout() {
                 web: 'north_east',
               }}
               tintColor={color}
-              size={24}
+              size={22}
             />
           ),
         }}
@@ -79,6 +79,7 @@ export default function TabLayout() {
         name="borrowed"
         options={{
           title: 'Borrowed',
+          headerTitle: 'Money Borrowed',
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
@@ -87,7 +88,7 @@ export default function TabLayout() {
                 web: 'south_west',
               }}
               tintColor={color}
-              size={24}
+              size={22}
             />
           ),
         }}
@@ -96,11 +97,12 @@ export default function TabLayout() {
         name="people"
         options={{
           title: 'People',
+          headerTitle: 'People',
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{ ios: 'person.2.fill', android: 'group', web: 'group' }}
               tintColor={color}
-              size={24}
+              size={22}
             />
           ),
         }}
@@ -109,6 +111,7 @@ export default function TabLayout() {
         name="reports"
         options={{
           title: 'Reports',
+          headerTitle: 'Reports',
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
@@ -117,7 +120,7 @@ export default function TabLayout() {
                 web: 'bar_chart',
               }}
               tintColor={color}
-              size={24}
+              size={22}
             />
           ),
         }}
@@ -125,17 +128,3 @@ export default function TabLayout() {
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  addButton: {
-    marginRight: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});

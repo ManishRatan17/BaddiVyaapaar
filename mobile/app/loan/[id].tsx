@@ -1,21 +1,39 @@
-import { useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
-  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Badge,
+  Button,
+  Card,
+  CloudStatusBanner,
+  ConfirmDialogModal,
+  Field,
+  InlineBanner,
+  NotFoundCard,
+  SectionHeader,
+  SegmentedControl,
+  usePalette,
+  useToast,
+} from '@/components/ui';
+import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
-import { allocatePaymentWaterfall } from '@/src/domain/interestEngine';
-import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
-import type { PaymentMethod, RatePeriod } from '@/src/domain/types';
+import { formatINR, percentToRatePpm } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
+import {
+  assertOnOrAfterDate,
+  validateInterestRate,
+} from '@/src/domain/validations';
+import type { RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
 
@@ -26,52 +44,83 @@ function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
   return `${num}% ${period === 'MONTHLY' ? '/mo' : '/yr'}`;
 }
 
+function formatDayCount(convention: string): string {
+  if (convention === 'THIRTY_DAY_MONTH') return '30-Day Mo.';
+  if (convention === 'ACTUAL_365') return 'Actual/365';
+  return 'Actual/Actual';
+}
+
+function formatMethod(method: string): string {
+  return method === 'FLAT_SIMPLE' ? 'Flat Simple' : 'Reducing Simple';
+}
+
+function formatEventLabel(type: string): string {
+  switch (type) {
+    case 'DISBURSEMENT':
+      return 'Disbursement';
+    case 'OPENING_BALANCE':
+      return 'Opening Balance';
+    case 'REPAYMENT':
+      return 'Payment';
+    case 'REVERSAL':
+      return 'Reversal';
+    case 'WAIVER':
+      return 'Waiver';
+    case 'WRITE_OFF':
+      return 'Write-off';
+    case 'FEE':
+      return 'Fee';
+    default:
+      return type;
+  }
+}
+
 export default function LoanDetailScreen() {
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const palette = usePalette();
+  const { showToast } = useToast();
   const {
+    isOnline,
     getLoanSummary,
-    recordPayment,
-    addPrincipalTopUp,
     changeInterestRate,
-    reversePayment,
   } = useLedger();
 
   const summary = id ? getLoanSummary(id) : undefined;
 
-  // Record Payment (Interest / Principal split)
-  const [interestInput, setInterestInput] = useState('');
-  const [principalInput, setPrincipalInput] = useState('');
-  const [waterfallInput, setWaterfallInput] = useState('');
-  const [paymentDate, setPaymentDate] = useState(getTodayLocalDate());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [referenceNo, setReferenceNo] = useState('');
+  const [rateModalOpen, setRateModalOpen] = useState(false);
 
-  // Top-up Principal (add more principal)
-  const [topUpAmount, setTopUpAmount] = useState('');
-  const [topUpDate, setTopUpDate] = useState(getTodayLocalDate());
-  const [topUpNote, setTopUpNote] = useState('');
-
-  // Change Interest Rate (future-only effective date)
+  // Change Interest Rate
   const [newRate, setNewRate] = useState('');
   const [newRatePeriod, setNewRatePeriod] = useState<RatePeriod>('MONTHLY');
   const [newRateDate, setNewRateDate] = useState(getTodayLocalDate());
   const [newRateReason, setNewRateReason] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   if (!summary) {
     return (
-      <View style={[styles.center, { backgroundColor: palette.background }]}>
-        <Text style={{ color: palette.textMuted }}>Loan not found.</Text>
-      </View>
+      <NotFoundCard
+        title="Loan Not Found"
+        description="We couldn't find this loan record. It may have been removed or is unavailable."
+        primaryLabel="Back to Dashboard"
+        onPrimary={() => router.replace('/(tabs)')}
+      />
     );
   }
 
   const { loan, person, position, events, ratePeriods } = summary;
   const isLent = loan.direction === 'LENT';
+  const settled = isLoanSettled(loan.status, position);
   const accent = isLent ? palette.lent : palette.borrowed;
+  const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
+  const activeRate = ratePeriods[ratePeriods.length - 1];
 
   const reversedIds = new Set(
     events
@@ -79,88 +128,20 @@ export default function LoanDetailScreen() {
       .map((e) => e.reversesEventId as string)
   );
 
-  const handleAutoWaterfall = () => {
-    try {
-      const total = rupeesToPaise(waterfallInput || '0');
-      const unpaidFees =
-        position.feesChargedPaise > position.feesPaidPaise
-          ? position.feesChargedPaise - position.feesPaidPaise
-          : 0n;
-      const split = allocatePaymentWaterfall({
-        totalPaymentPaise: total,
-        feesDuePaise: unpaidFees,
-        interestDuePaise: position.interestUnpaidPaise,
-        principalOutstandingPaise: position.principalOutstandingPaise,
-      });
-      setInterestInput((Number(split.interestPaise) / 100).toFixed(2));
-      setPrincipalInput((Number(split.principalPaise) / 100).toFixed(2));
-    } catch (err) {
-      Alert.alert(
-        'Invalid amount',
-        err instanceof Error ? err.message : 'Enter a valid rupee amount.'
-      );
-    }
-  };
+  // Principal recovery progress (%)
+  const repaidPct =
+    position.principalDisbursedPaise > 0n
+      ? Math.min(
+        100,
+        Number((position.principalRepaidPaise * 100n) / position.principalDisbursedPaise)
+      )
+      : 0;
 
-  const handlePostPayment = async () => {
-    try {
-      parseLocalDate(paymentDate);
-      const interestPaise = interestInput.trim() ? rupeesToPaise(interestInput) : 0n;
-      const principalPaise = principalInput.trim() ? rupeesToPaise(principalInput) : 0n;
+  // Show newest transactions first for instant scanability
+  const orderedEvents = [...events].reverse();
 
-      setSaving(true);
-      await recordPayment({
-        loanId: loan.id,
-        effectiveDate: paymentDate,
-        paymentMethod,
-        referenceNo: referenceNo.trim() || undefined,
-        interestPaise,
-        principalPaise,
-        feePaise: 0n,
-        unallocatedCreditPaise: 0n,
-      });
-      setInterestInput('');
-      setPrincipalInput('');
-      setWaterfallInput('');
-      setReferenceNo('');
-    } catch (err) {
-      Alert.alert(
-        'Payment failed',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleTopUpPrincipal = async () => {
+  const commitRateChange = async (ratePpm: bigint) => {
     try {
-      parseLocalDate(topUpDate);
-      const amountPaise = rupeesToPaise(topUpAmount);
-      setSaving(true);
-      await addPrincipalTopUp({
-        loanId: loan.id,
-        amountPaise,
-        effectiveDate: topUpDate,
-        paymentMethod,
-        note: topUpNote.trim() || 'Additional principal',
-      });
-      setTopUpAmount('');
-      setTopUpNote('');
-    } catch (err) {
-      Alert.alert(
-        'Could not add principal',
-        err instanceof Error ? err.message : 'Check amount and date.'
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleChangeRate = async () => {
-    try {
-      parseLocalDate(newRateDate);
-      const ratePpm = percentToRatePpm(newRate);
       setSaving(true);
       await changeInterestRate({
         loanId: loan.id,
@@ -171,523 +152,636 @@ export default function LoanDetailScreen() {
       });
       setNewRate('');
       setNewRateReason('');
-      Alert.alert(
-        'Rate updated',
-        `New rate applies from ${newRateDate} onward. Past accruals remain unchanged.`
-      );
+      setRateModalOpen(false);
+      showToast({
+        tone: 'success',
+        title: 'Rate Updated',
+        subtitle: `Applies from ${newRateDate} onward. Past accruals unchanged.`,
+      });
     } catch (err) {
-      Alert.alert(
-        'Could not change rate',
-        err instanceof Error ? err.message : 'Check rate and effective date.'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Change Rate',
+        subtitle: err instanceof Error ? err.message : 'Check rate and effective date.',
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleReverse = (eventId: string) => {
-    Alert.alert(
-      'Reverse Transaction?',
-      'This posts an immutable reversal entry (never deletes history).',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reverse Entry',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await reversePayment({
-                loanId: loan.id,
-                eventId,
-                reason: 'Reversed by user',
-              });
-            } catch (err) {
-              Alert.alert(
-                'Could not reverse',
-                err instanceof Error ? err.message : 'Unexpected error'
-              );
-            }
-          },
-        },
-      ]
-    );
+  const handleChangeRate = async () => {
+    try {
+      parseLocalDate(newRateDate);
+      assertOnOrAfterDate(newRateDate, loan.startDate, 'Rate change date', 'loan start date');
+      if (ratePeriods.some((rp) => rp.effectiveFrom === newRateDate)) {
+        showToast({
+          tone: 'warning',
+          title: 'Duplicate Date',
+          subtitle: `A rate period already exists on ${newRateDate}.`,
+        });
+        return;
+      }
+      const ratePpm = percentToRatePpm(newRate);
+      const rateCheck = validateInterestRate(ratePpm, newRatePeriod);
+      if (!rateCheck.ok) {
+        showToast({
+          tone: 'error',
+          title: 'Invalid Rate',
+          subtitle: rateCheck.error,
+        });
+        return;
+      }
+      if (rateCheck.warning) {
+        setPendingConfirm({
+          title: 'Please Double-Check',
+          message: rateCheck.warning,
+          confirmLabel: 'Confirm & Apply',
+          onConfirm: () => commitRateChange(ratePpm),
+        });
+        return;
+      }
+      await commitRateChange(ratePpm);
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Could Not Change Rate',
+        subtitle: err instanceof Error ? err.message : 'Check rate and effective date.',
+      });
+    }
   };
 
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
-      {/* Summary */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text
-          style={[
-            styles.badge,
-            {
-              color: accent,
-              backgroundColor: isLent ? palette.lentBg : palette.borrowedBg,
-            },
-          ]}>
-          {isLent ? 'MONEY LENT' : 'MONEY BORROWED'}
-        </Text>
-        <Text style={[styles.title, { color: palette.text }]}>{person.name}</Text>
-        <Text style={[styles.bigAmount, { color: accent }]}>
-          {formatINR(position.totalOutstandingPaise)}
-        </Text>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          As of {position.asOfDate} · Principal due:{' '}
-          {formatINR(position.principalOutstandingPaise)}
-        </Text>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Interest accrued: {formatINR(position.interestAccruedPaise)} · Paid:{' '}
-          {formatINR(position.interestPaidPaise)} · Unpaid:{' '}
-          {formatINR(position.interestUnpaidPaise)}
-        </Text>
-      </View>
-
-      {/* Record Interest / Reduce Principal */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Record Interest / Reduce Principal
-        </Text>
-        <View style={styles.row}>
-          <TextInput
-            value={waterfallInput}
-            onChangeText={setWaterfallInput}
-            placeholder="Lump sum (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <Pressable
-            onPress={handleAutoWaterfall}
-            style={[styles.autoBtn, { borderColor: accent }]}>
-            <Text style={{ color: accent, fontWeight: '700', fontSize: 12 }}>
-              Auto Split
-            </Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.row}>
-          <TextInput
-            value={interestInput}
-            onChangeText={setInterestInput}
-            placeholder="Interest (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <TextInput
-            value={principalInput}
-            onChangeText={setPrincipalInput}
-            placeholder="Reduce principal (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-        </View>
-
-        <TextInput
-          value={paymentDate}
-          onChangeText={setPaymentDate}
-          placeholder="YYYY-MM-DD"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-
-        <View style={styles.row}>
-          {(['UPI', 'CASH', 'BANK', 'CHEQUE'] as const).map((mode) => {
-            const active = paymentMethod === mode;
-            return (
-              <Pressable
-                key={mode}
-                onPress={() => setPaymentMethod(mode)}
-                style={[
-                  styles.modeChip,
-                  {
-                    borderColor: active ? accent : palette.border,
-                    backgroundColor: active ? accent : palette.background,
-                  },
-                ]}>
-                <Text
-                  style={{
-                    color: active ? '#FFFFFF' : palette.text,
-                    fontSize: 11,
-                    fontWeight: '700',
-                  }}>
-                  {mode}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <TextInput
-          value={referenceNo}
-          onChangeText={setReferenceNo}
-          placeholder="UTR / Reference (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-
-        <Pressable
-          disabled={saving}
-          onPress={handlePostPayment}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: accent, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>
-            {saving ? 'Posting...' : 'Post Payment'}
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Add More Principal (Top-up) */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Add More Principal (Top-up)
-        </Text>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Posts a new disbursement entry from the effective date forward. Past interest stays untouched.
-        </Text>
-        <View style={styles.row}>
-          <TextInput
-            value={topUpAmount}
-            onChangeText={setTopUpAmount}
-            placeholder="Extra principal (₹)"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          <TextInput
-            value={topUpDate}
-            onChangeText={setTopUpDate}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-        </View>
-        <TextInput
-          value={topUpNote}
-          onChangeText={setTopUpNote}
-          placeholder="Note (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <Pressable
-          disabled={saving}
-          onPress={handleTopUpPrincipal}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: palette.tint, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>+ Add Principal</Text>
-        </Pressable>
-      </View>
-
-      {/* Change Interest Rate (Future-only) */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Change Interest Rate (Future Only)
-        </Text>
-        <Text style={[styles.meta, { color: palette.textMuted }]}>
-          Existing historical accruals keep the old rate. The new rate applies only from the effective date onward.
-        </Text>
-        <View style={styles.row}>
-          <TextInput
-            value={newRate}
-            onChangeText={setNewRate}
-            placeholder="New rate %"
-            keyboardType="decimal-pad"
-            placeholderTextColor={palette.textMuted}
-            style={[
-              styles.input,
-              {
-                flex: 1,
-                backgroundColor: palette.background,
-                borderColor: palette.border,
-                color: palette.text,
-              },
-            ]}
-          />
-          {(['MONTHLY', 'ANNUAL'] as const).map((period) => {
-            const active = newRatePeriod === period;
-            return (
-              <Pressable
-                key={period}
-                onPress={() => setNewRatePeriod(period)}
-                style={[
-                  styles.periodChip,
-                  {
-                    borderColor: active ? accent : palette.border,
-                    backgroundColor: active ? accent : palette.background,
-                  },
-                ]}>
-                <Text
-                  style={{
-                    color: active ? '#FFFFFF' : palette.text,
-                    fontSize: 11,
-                    fontWeight: '700',
-                  }}>
-                  {period === 'MONTHLY' ? '/mo' : '/yr'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <TextInput
-          value={newRateDate}
-          onChangeText={setNewRateDate}
-          placeholder="Effective from (YYYY-MM-DD)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <TextInput
-          value={newRateReason}
-          onChangeText={setNewRateReason}
-          placeholder="Reason (optional)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: palette.background,
-              borderColor: palette.border,
-              color: palette.text,
-            },
-          ]}
-        />
-        <Pressable
-          disabled={saving}
-          onPress={handleChangeRate}
-          style={[
-            styles.submitBtn,
-            { backgroundColor: palette.borrowed, opacity: saving ? 0.6 : 1 },
-          ]}>
-          <Text style={styles.submitText}>Apply Rate From Date</Text>
-        </Pressable>
-
-        <Text style={[styles.metaBold, { color: palette.text, marginTop: 4 }]}>
-          Rate History ({ratePeriods.length})
-        </Text>
-        {ratePeriods.map((rp, idx) => (
-          <Text
-            key={`${rp.effectiveFrom}-${idx}`}
-            style={[styles.meta, { color: palette.textMuted }]}>
-            • {formatRatePpm(rp.ratePpm, rp.ratePeriod)} — from {rp.effectiveFrom}
-          </Text>
-        ))}
-      </View>
-
-      {/* Immutable Ledger Timeline */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.card, borderColor: palette.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Ledger Timeline ({events.length})
-        </Text>
-        {events.map((ev) => {
-          const isReversed = reversedIds.has(ev.id);
-          const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
-          const canReverse =
-            (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') && !isReversed;
-
-          return (
-            <View
-              key={ev.id}
-              style={[styles.eventRow, { borderTopColor: palette.border }]}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}>
+      <Stack.Screen
+        options={{
+          title: 'Loan Detail',
+          headerRight: !settled
+            ? () => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Change interest rate"
+                  hitSlop={8}
+                  onPress={() => setRateModalOpen(true)}
                   style={[
-                    styles.eventTitle,
+                    styles.changeRateBtn,
                     {
-                      color: isReversed ? palette.textMuted : palette.text,
-                      textDecorationLine: isReversed ? 'line-through' : 'none',
+                      backgroundColor: palette.surfaceSubtle,
+                      borderColor: palette.borderStrong,
                     },
                   ]}>
-                  {ev.type} · {formatINR(total)}
-                </Text>
-                <Text style={[styles.meta, { color: palette.textMuted }]}>
-                  {ev.effectiveDate}
-                  {ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''}
-                  {ev.referenceNo ? ` · ${ev.referenceNo}` : ''}
-                  {isReversed ? ' · REVERSED' : ''}
-                  {ev.note ? ` · ${ev.note}` : ''}
-                </Text>
-              </View>
-              {canReverse ? (
-                <Pressable
-                  onPress={() => handleReverse(ev.id)}
-                  style={[styles.reverseBtn, { borderColor: palette.danger }]}>
-                  <Text
-                    style={{
-                      color: palette.danger,
-                      fontSize: 11,
-                      fontWeight: '700',
-                    }}>
-                    Reverse
+                  <Text style={[styles.changeRateText, { color: palette.text }]}>
+                    Change Rate
                   </Text>
                 </Pressable>
-              ) : null}
+              )
+            : undefined,
+        }}
+      />
+      {/* Hero Summary Card */}
+      <CloudStatusBanner />
+      <Card style={styles.heroCard}>
+        <View style={styles.heroHeader}>
+          <View style={[styles.avatar, { backgroundColor: accentBg }]}>
+            <Text style={[styles.avatarText, { color: accent }]}>
+              {person.name.charAt(0).toUpperCase()}
+            </Text>
+          </View>
+          <View style={styles.heroIdentity}>
+            <Text numberOfLines={1} style={[styles.personName, { color: palette.text }]}>
+              {person.name}
+            </Text>
+            <Text style={[styles.heroCaption, { color: palette.textMuted }]}>
+              As of {position.asOfDate}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Badge
+              label={isLent ? 'Lent' : 'Borrowed'}
+              tone={isLent ? 'lent' : 'borrowed'}
+            />
+            {settled ? <Badge label="Settled" tone="info" /> : null}
+          </View>
+        </View>
+
+        <View style={styles.heroAmountBlock}>
+          <Text style={[styles.amountLabel, { color: palette.textMuted }]}>
+            Total Outstanding
+          </Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.heroAmount, { color: palette.text }]}>
+            {formatINR(position.totalOutstandingPaise)}
+          </Text>
+        </View>
+
+        {/* Subtle Principal Recovery Progress Bar */}
+        <View style={styles.progressBlock}>
+          <View style={styles.progressHeader}>
+            <Text style={[styles.progressLabel, { color: palette.textMuted }]}>
+              Principal {isLent ? 'recovered' : 'repaid'}
+            </Text>
+            <Text style={[styles.progressPct, { color: accent }]}>{repaidPct}%</Text>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: palette.surfaceSubtle }]}>
+            <View
+              style={[
+                styles.progressFill,
+                { width: `${repaidPct}%`, backgroundColor: accent },
+              ]}
+            />
+          </View>
+          <Text style={[styles.progressSub, { color: palette.textMuted }]}>
+            {formatINR(position.principalRepaidPaise)} of{' '}
+            {formatINR(position.principalDisbursedPaise)} principal
+          </Text>
+        </View>
+
+        <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+        {/* Clean 2x2 Financial Breakdown Grid */}
+        <View style={styles.gridRow}>
+          <View style={[styles.metricTile, { backgroundColor: palette.surfaceSubtle }]}>
+            <Text style={[styles.metricLabel, { color: palette.textMuted }]}>
+              Principal Due
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.metricVal, { color: palette.text }]}>
+              {formatINR(position.principalOutstandingPaise)}
+            </Text>
+          </View>
+          <View style={[styles.metricTile, { backgroundColor: palette.surfaceSubtle }]}>
+            <Text style={[styles.metricLabel, { color: palette.textMuted }]}>
+              Interest Accrued
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.metricVal, { color: palette.text }]}>
+              {formatINR(position.interestAccruedPaise)}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.gridRow}>
+          <View style={[styles.metricTile, { backgroundColor: palette.surfaceSubtle }]}>
+            <Text style={[styles.metricLabel, { color: palette.textMuted }]}>
+              Interest {isLent ? 'Collected' : 'Paid'}
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.metricVal, { color: accent }]}>
+              {formatINR(position.interestPaidPaise)}
+            </Text>
+          </View>
+          <View style={[styles.metricTile, { backgroundColor: palette.surfaceSubtle }]}>
+            <Text style={[styles.metricLabel, { color: palette.textMuted }]}>
+              Interest Unpaid
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                styles.metricVal,
+                {
+                  color:
+                    position.interestUnpaidPaise > 0n
+                      ? palette.danger
+                      : palette.text,
+                },
+              ]}>
+              {formatINR(position.interestUnpaidPaise)}
+            </Text>
+          </View>
+        </View>
+      </Card>
+
+      {/* Compact Loan Terms Card */}
+      <Card style={styles.termsCard}>
+        <View style={styles.termsRow}>
+          <View style={styles.termCol}>
+            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Rate</Text>
+            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
+              {activeRate
+                ? formatRatePpm(activeRate.ratePpm, activeRate.ratePeriod)
+                : '0%'}
+            </Text>
+          </View>
+          <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
+          <View style={styles.termCol}>
+            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Method</Text>
+            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
+              {formatMethod(loan.interestMethod)}
+            </Text>
+          </View>
+          <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
+          <View style={styles.termCol}>
+            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Day Count</Text>
+            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
+              {loan.calendarMonthProration ? 'Calendar month' : formatDayCount(loan.dayCountConvention)}
+            </Text>
+          </View>
+        </View>
+        <Text style={[styles.termsMeta, { color: palette.textMuted }]}>
+          Started {loan.startDate}
+          {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
+          {loan.notes ? `\n${loan.notes}` : ''}
+        </Text>
+      </Card>
+
+      {/* Primary Action — Opens dedicated full-screen Record Payment page */}
+      {settled ? (
+        <InlineBanner
+          tone="info"
+          title="Loan Settled"
+          message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
+        />
+      ) : (
+        <Button
+          label={isLent ? 'Receive Payment' : 'Make Payment'}
+          variant={isLent ? 'lent' : 'borrowed'}
+          onPress={() => router.push(`/record-payment?loanId=${encodeURIComponent(loan.id)}`)}
+        />
+      )}
+
+      {/* Transaction History */}
+      <SectionHeader
+        title="Transaction History"
+        trailing={`${events.length} ${events.length === 1 ? 'entry' : 'entries'}`}
+      />
+      <Card padded={false}>
+        {orderedEvents.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={[styles.helperText, { color: palette.textMuted }]}>
+              No transactions posted yet.
+            </Text>
+          </View>
+        ) : (
+          orderedEvents.map((ev, idx) => {
+            const isReversed = reversedIds.has(ev.id);
+            const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
+
+            const tone =
+              ev.type === 'REVERSAL' || isReversed
+                ? 'danger'
+                : ev.type === 'REPAYMENT'
+                  ? 'lent'
+                  : 'info';
+
+            const splitSummary = ev.allocations
+              .filter((a) => a.amountPaise > 0n)
+              .map(
+                (a) =>
+                  `${a.component.charAt(0) + a.component.slice(1).toLowerCase()} ${formatINR(
+                    a.amountPaise
+                  )}`
+              )
+              .join(' · ');
+
+            return (
+              <View
+                key={ev.id}
+                style={[
+                  styles.eventRow,
+                  idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                ]}>
+                <View style={styles.eventContent}>
+                  <View style={styles.eventTopLine}>
+                    <Badge
+                      label={isReversed ? 'Reversed' : formatEventLabel(ev.type)}
+                      tone={tone}
+                    />
+                    <Text
+                      style={[
+                        styles.eventAmount,
+                        {
+                          color: isReversed ? palette.textMuted : palette.text,
+                          textDecorationLine: isReversed ? 'line-through' : 'none',
+                        },
+                      ]}>
+                      {formatINR(total)}
+                    </Text>
+                  </View>
+
+                  {splitSummary.length > 0 ? (
+                    <Text style={[styles.splitText, { color: palette.textSecondary }]}>
+                      {splitSummary}
+                    </Text>
+                  ) : null}
+
+                  <Text style={[styles.eventMeta, { color: palette.textMuted }]}>
+                    {ev.effectiveDate}
+                    {ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''}
+                    {ev.referenceNo ? ` · ${ev.referenceNo}` : ''}
+                    {ev.note ? ` · ${ev.note}` : ''}
+                  </Text>
+                </View>
+              </View>
+            );
+          })
+        )}
+      </Card>
+
+      <Modal
+        visible={rateModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRateModalOpen(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setRateModalOpen(false)}
+          />
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: palette.text }]}>
+                Change Interest Rate
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close rate modal"
+                onPress={() => setRateModalOpen(false)}>
+                <Text style={[styles.changeRateText, { color: palette.textMuted }]}>
+                  Close
+                </Text>
+              </Pressable>
             </View>
-          );
-        })}
-      </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalBody}
+              showsVerticalScrollIndicator={false}>
+              <Text style={[styles.helperText, { color: palette.textMuted }]}>
+                Changes apply only from the effective date forward. Past accruals keep the previous rate.
+              </Text>
+              <View style={styles.row}>
+                <View style={{ flex: 1 }}>
+                  <Field
+                    label="New Rate"
+                    suffix="%"
+                    value={newRate}
+                    onChangeText={setNewRate}
+                    placeholder="1.5"
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                    Period
+                  </Text>
+                  <SegmentedControl
+                    options={[
+                      { value: 'MONTHLY', label: '/mo' },
+                      { value: 'ANNUAL', label: '/yr' },
+                    ]}
+                    value={newRatePeriod}
+                    onChange={setNewRatePeriod}
+                    accentColor={accent}
+                  />
+                </View>
+              </View>
+              <Field
+                label="Effective From (YYYY-MM-DD)"
+                value={newRateDate}
+                onChangeText={setNewRateDate}
+              />
+              <Field
+                label="Reason (Optional)"
+                value={newRateReason}
+                onChangeText={setNewRateReason}
+                placeholder="Agreed rate revision"
+              />
+              <Button
+                label={
+                  saving
+                    ? 'Applying...'
+                    : !isOnline
+                      ? 'Offline — Read-Only'
+                      : 'Apply Rate From Date'
+                }
+                onPress={handleChangeRate}
+                disabled={saving || !isOnline}
+              />
+
+              <View style={[styles.divider, { backgroundColor: palette.border }]} />
+              <Text style={[styles.subHeading, { color: palette.textSecondary }]}>
+                Rate History ({ratePeriods.length})
+              </Text>
+              {ratePeriods.map((rp, idx) => (
+                <View
+                  key={`${rp.effectiveFrom}-${idx}`}
+                  style={[
+                    styles.rateRow,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                  ]}>
+                  <Text style={[styles.rateValue, { color: palette.text }]}>
+                    {formatRatePpm(rp.ratePpm, rp.ratePeriod)}
+                  </Text>
+                  <Text style={[styles.helperText, { color: palette.textMuted }]}>
+                    Effective {rp.effectiveFrom}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <ConfirmDialogModal
+        visible={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        message={pendingConfirm?.message ?? ''}
+        cancelLabel="Edit"
+        confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+        tone="warning"
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          if (action) action();
+        }}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 14, paddingBottom: 44 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 10 },
-  badge: {
-    alignSelf: 'flex-start',
-    fontSize: 10,
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl + 8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.xl },
+  notFound: { fontSize: 15, fontWeight: '600' },
+
+  // Hero card
+  heroCard: { padding: Spacing.xl, gap: Spacing.md },
+  heroHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 18, fontWeight: '800' },
+  heroIdentity: { flex: 1, gap: 2 },
+  personName: { fontSize: 18, fontWeight: '700', letterSpacing: -0.2 },
+  heroCaption: { fontSize: 12 },
+  heroAmountBlock: { gap: 2, marginTop: 2 },
+  amountLabel: {
+    fontSize: 11,
     fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    overflow: 'hidden',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
   },
-  title: { fontSize: 20, fontWeight: '800' },
-  bigAmount: { fontSize: 28, fontWeight: '800' },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  meta: { fontSize: 12, lineHeight: 17 },
-  metaBold: { fontSize: 12, fontWeight: '700' },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
+  heroAmount: {
+    fontSize: 36,
+    fontWeight: '800',
+    letterSpacing: -1,
+    fontVariant: ['tabular-nums'],
   },
-  autoBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  modeChip: {
+
+  // Progress bar
+  progressBlock: { gap: 6 },
+  progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressLabel: { fontSize: 12, fontWeight: '600' },
+  progressPct: { fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  progressTrack: { height: 7, borderRadius: Radius.pill, overflow: 'hidden' },
+  progressFill: { height: 7, borderRadius: Radius.pill },
+  progressSub: { fontSize: 11, fontVariant: ['tabular-nums'] },
+
+  divider: { height: 1, marginVertical: 2 },
+
+  // 2x2 metrics grid
+  gridRow: { flexDirection: 'row', gap: Spacing.sm },
+  metricTile: {
     flex: 1,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  periodChip: {
-    borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: Radius.md,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    alignItems: 'center',
+    paddingVertical: 11,
+    gap: 3,
   },
-  submitBtn: {
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 2,
+  metricLabel: { fontSize: 11, fontWeight: '600' },
+  metricVal: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
   },
-  submitText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+
+  // Compact terms card
+  termsCard: { padding: Spacing.lg, gap: Spacing.sm },
+  termsRow: { flexDirection: 'row', alignItems: 'center' },
+  termCol: { flex: 1, alignItems: 'center', gap: 2 },
+  termLabel: { fontSize: 11, fontWeight: '600' },
+  termValue: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  vertDivider: { width: 1, height: 28 },
+  termsMeta: { fontSize: 12, lineHeight: 17, textAlign: 'center' },
+
+  // Forms
+  formCard: { padding: Spacing.lg, gap: Spacing.md },
+  fieldLabel: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2, marginBottom: 6 },
+  helperText: { fontSize: 12, lineHeight: 18 },
+  row: { flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-end' },
+  inlineRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-end' },
+  inlineBtn: { minHeight: 48, paddingHorizontal: 14 },
+  subHeading: { fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
+  rateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  rateValue: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
+
+  // Timeline
+  emptyBox: { padding: Spacing.xl, alignItems: 'center' },
   eventRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 10,
-    borderTopWidth: 1,
-    gap: 8,
+    padding: Spacing.lg,
+    gap: Spacing.md,
   },
-  eventTitle: { fontSize: 14, fontWeight: '700' },
-  reverseBtn: {
+  eventContent: { flex: 1, gap: 5 },
+  eventTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  eventAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  splitText: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  eventMeta: { fontSize: 11, lineHeight: 16 },
+  paymentModeRow: { flexDirection: 'row', gap: 7 },
+  modePill: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: Radius.pill,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+  },
+  termsFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  changeRateBtn: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.md,
     paddingVertical: 6,
+  },
+  changeRateText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 21, 23, 0.36)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    borderTopWidth: 1,
+    padding: Spacing.lg,
+    maxHeight: '85%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  modalBody: {
+    gap: Spacing.md,
+    paddingBottom: Spacing.xl,
   },
 });

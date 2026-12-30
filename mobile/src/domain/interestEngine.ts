@@ -3,8 +3,11 @@ import {
   compareLocalDate,
   daysBetween,
   daysInYear,
+  daysInMonth,
+  parseLocalDate,
   splitByCalendarYear,
 } from './dates.ts';
+import { formatINR } from './money.ts';
 import type {
   InterestSegment,
   LedgerEvent,
@@ -20,7 +23,7 @@ import type {
 /** 1% = 10_000n, so 100% = 1_000_000n */
 const RATE_DENOMINATOR = 1_000_000n;
 /** High-precision intermediate scale to avoid premature rounding across segments. */
-const PRECISION_SCALE = 1_000_000_000_000n;
+const PRECISION_SCALE = 1_000_000n * 377580n * 365n * 366n * 360n;
 
 function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (denominator <= 0n) {
@@ -71,6 +74,14 @@ function computeScaledInterestForSlice(
   if (principalPaise <= 0n || rate.ratePpm <= 0n) return 0n;
   const totalDays = daysBetween(fromDate, toDate);
   if (totalDays <= 0) return 0n;
+  if (terms.calendarMonthProration && rate.ratePeriod==='MONTHLY') {
+    const elapsed=(date:string)=>{
+      const {year,month,day}=parseLocalDate(date);
+      return BigInt(year*12+month)*377580n+BigInt(day-1)*(377580n/BigInt(daysInMonth(year,month)));
+    };
+    return principalPaise*rate.ratePpm*(elapsed(toDate)-elapsed(fromDate))*
+      (PRECISION_SCALE/(377580n*RATE_DENOMINATOR));
+  }
 
   if (terms.dayCountConvention === 'THIRTY_DAY_MONTH') {
     const periodDays = rate.ratePeriod === 'MONTHLY' ? 30n : 360n;
@@ -347,5 +358,125 @@ export function allocatePaymentWaterfall(
     interestPaise,
     principalPaise,
     unallocatedCreditPaise: remaining,
+  };
+}
+
+export interface RepaymentValidationInput {
+  principalPaise: Paise;
+  interestPaise: Paise;
+  feePaise: Paise;
+  unallocatedCreditPaise?: Paise;
+}
+
+export type RepaymentValidationResult =
+  | {
+      ok: true;
+      totalPaymentPaise: Paise;
+      maxPayablePaise: Paise;
+      remainingAfterPaymentPaise: Paise;
+    }
+  | {
+      ok: false;
+      error: string;
+      maxPayablePaise: Paise;
+    };
+
+/**
+ * Strictly validate a repayment against the loan's current outstanding balance.
+ * Prevents overpaying total due (principal + unpaid accrued interest + unpaid fees)
+ * or any individual component while allowing partial repayments cleanly.
+ */
+export function validateRepaymentAgainstPosition(
+  position: LoanPosition,
+  input: RepaymentValidationInput
+): RepaymentValidationResult {
+  const unpaidFeesPaise =
+    position.feesChargedPaise > position.feesPaidPaise
+      ? position.feesChargedPaise - position.feesPaidPaise
+      : 0n;
+
+  const maxPayablePaise =
+    position.principalOutstandingPaise +
+    position.interestUnpaidPaise +
+    unpaidFeesPaise;
+
+  const extraCredit = input.unallocatedCreditPaise ?? 0n;
+  if (
+    input.principalPaise < 0n ||
+    input.interestPaise < 0n ||
+    input.feePaise < 0n ||
+    extraCredit < 0n
+  ) {
+    return {
+      ok: false,
+      error: 'Repayment amounts cannot be negative.',
+      maxPayablePaise,
+    };
+  }
+
+  const totalPaymentPaise =
+    input.principalPaise + input.interestPaise + input.feePaise + extraCredit;
+
+  if (totalPaymentPaise <= 0n) {
+    return {
+      ok: false,
+      error: 'Enter a repayment amount greater than ₹0.',
+      maxPayablePaise,
+    };
+  }
+
+  if (maxPayablePaise === 0n) {
+    return {
+      ok: false,
+      error: 'This loan has ₹0 outstanding. No repayment is due.',
+      maxPayablePaise,
+    };
+  }
+
+  if (totalPaymentPaise > maxPayablePaise) {
+    return {
+      ok: false,
+      error: `Repayment of ${formatINR(totalPaymentPaise)} exceeds the total amount due (${formatINR(
+        maxPayablePaise
+      )}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.feePaise > unpaidFeesPaise) {
+    return {
+      ok: false,
+      error: `Fee repayment (${formatINR(input.feePaise)}) exceeds unpaid fees (${formatINR(
+        unpaidFeesPaise
+      )}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.interestPaise > position.interestUnpaidPaise) {
+    return {
+      ok: false,
+      error: `Interest repayment (${formatINR(
+        input.interestPaise
+      )}) exceeds unpaid accrued interest (${formatINR(position.interestUnpaidPaise)}).`,
+      maxPayablePaise,
+    };
+  }
+
+  if (input.principalPaise > position.principalOutstandingPaise) {
+    return {
+      ok: false,
+      error: `Principal repayment (${formatINR(
+        input.principalPaise
+      )}) exceeds outstanding principal (${formatINR(position.principalOutstandingPaise)}).`,
+      maxPayablePaise,
+    };
+  }
+
+  return {
+    ok: true,
+    totalPaymentPaise,
+    maxPayablePaise,
+    remainingAfterPaymentPaise: maxPayablePaise - totalPaymentPaise,
   };
 }

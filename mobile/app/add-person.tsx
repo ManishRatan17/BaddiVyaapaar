@@ -1,125 +1,159 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
+import {
+  Button,
+  Card,
+  CloudStatusBanner,
+  ConfirmDialogModal,
+  Field,
+  ValidationSummary,
+  usePalette,
+  useToast,
+} from '@/components/ui';
+import { Spacing } from '@/constants/Colors';
+import { findDuplicatePerson, validateIndianPhone } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function AddPersonScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
-  const { addPerson } = useLedger();
+  const palette = usePalette();
+  const { showToast } = useToast();
+  const { people, isOnline, addPerson } = useLedger();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    reason: string;
+    normalizedPhone?: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const handleSave = async () => {
-    if (!name.trim()) {
-      Alert.alert('Name required', 'Please enter the person’s name.');
-      return;
-    }
+  const commitSave = async (normalizedPhone?: string) => {
     try {
       setSaving(true);
       await addPerson({
         name: name.trim(),
-        phone: phone.trim() || undefined,
+        phone: normalizedPhone,
         notes: notes.trim() || undefined,
+      });
+      showToast({
+        tone: 'success',
+        title: 'Person Added',
+        subtitle: `${name.trim()} is now in your People list.`,
       });
       router.back();
     } catch (err) {
-      Alert.alert(
-        'Could not save',
-        err instanceof Error ? err.message : 'Unexpected error'
-      );
+      showToast({
+        tone: 'error',
+        title: 'Could Not Save',
+        subtitle: err instanceof Error ? err.message : 'Unexpected error',
+      });
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSave = async () => {
+    const nextErrors: string[] = [];
+    const trimmed = name.trim();
+    if (trimmed.length < 2) {
+      nextErrors.push('Name is required (at least 2 characters).');
+    }
+    const phoneCheck = validateIndianPhone(phone);
+    if (!phoneCheck.ok) {
+      nextErrors.push(phoneCheck.error);
+    }
+    if (nextErrors.length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+
+    setErrors([]);
+    const dup = findDuplicatePerson(
+      trimmed,
+      phoneCheck.ok ? phoneCheck.normalized : undefined,
+      people
+    );
+    if (dup) {
+      setPendingDuplicate({
+        reason: dup.reason,
+        normalizedPhone: phoneCheck.ok ? phoneCheck.normalized : undefined,
+      });
+      return;
+    }
+    await commitSave(phoneCheck.ok ? phoneCheck.normalized : undefined);
+  };
+
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
-      contentContainerStyle={styles.content}>
-      <Text style={[styles.label, { color: palette.textMuted }]}>Full Name *</Text>
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        placeholder="e.g. Ramesh Kumar"
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled">
+      <CloudStatusBanner />
+      <ValidationSummary errors={errors} />
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>Phone</Text>
-      <TextInput
-        value={phone}
-        onChangeText={setPhone}
-        placeholder="Optional phone number"
-        keyboardType="phone-pad"
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
+      <Card style={styles.formCard}>
+        <Field
+          label="Full Name *"
+          value={name}
+          onChangeText={(txt) => {
+            setName(txt);
+            if (errors.length > 0) setErrors([]);
+          }}
+          placeholder="e.g. Ramesh Kumar"
+          autoFocus
+        />
+        <Field
+          label="Phone"
+          value={phone}
+          onChangeText={(txt) => {
+            setPhone(txt);
+            if (errors.length > 0) setErrors([]);
+          }}
+          placeholder="Optional 10-digit mobile"
+          keyboardType="phone-pad"
+        />
+        <Field
+          label="Notes"
+          value={notes}
+          onChangeText={setNotes}
+          placeholder="Optional notes, relation, or reference"
+          multiline
+        />
+      </Card>
 
-      <Text style={[styles.label, { color: palette.textMuted }]}>Notes</Text>
-      <TextInput
-        value={notes}
-        onChangeText={setNotes}
-        placeholder="Optional notes"
-        multiline
-        placeholderTextColor={palette.textMuted}
-        style={[
-          styles.input,
-          styles.multiline,
-          { backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-        ]}
-      />
-
-      <Pressable
-        disabled={saving}
+      <Button
+        label={
+          saving ? 'Saving...' : !isOnline ? 'Offline — Connect to Save' : 'Save Person'
+        }
         onPress={handleSave}
-        style={[
-          styles.button,
-          { backgroundColor: palette.tint, opacity: saving ? 0.6 : 1 },
-        ]}>
-        <Text style={styles.buttonText}>{saving ? 'Saving...' : 'Save Person'}</Text>
-      </Pressable>
+        disabled={saving || !isOnline}
+      />
+
+      <ConfirmDialogModal
+        visible={pendingDuplicate !== null}
+        title="Possible Duplicate Contact"
+        message={`${pendingDuplicate?.reason ?? ''} Do you still want to add them?`}
+        cancelLabel="Cancel"
+        confirmLabel="Add Anyway"
+        tone="warning"
+        onCancel={() => setPendingDuplicate(null)}
+        onConfirm={() => {
+          const phoneToSave = pendingDuplicate?.normalizedPhone;
+          setPendingDuplicate(null);
+          commitSave(phoneToSave);
+        }}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 10 },
-  label: { fontSize: 12, fontWeight: '700', marginTop: 4 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 15,
-  },
-  multiline: { minHeight: 80, textAlignVertical: 'top' },
-  button: {
-    marginTop: 14,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  buttonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  content: { padding: Spacing.lg, gap: Spacing.lg },
+  formCard: { gap: Spacing.md, padding: Spacing.lg },
 });
