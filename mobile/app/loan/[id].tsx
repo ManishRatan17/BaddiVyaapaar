@@ -1,7 +1,16 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   Badge,
@@ -35,8 +44,6 @@ import {
 import type { PaymentMethod, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
-
-type ActionTab = 'PAYMENT' | 'TOP_UP' | 'RATE';
 
 function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
   const whole = ratePpm / 10_000n;
@@ -85,13 +92,12 @@ export default function LoanDetailScreen() {
     isOnline,
     getLoanSummary,
     recordPayment,
-    addPrincipalTopUp,
     changeInterestRate,
   } = useLedger();
 
   const summary = id ? getLoanSummary(id) : undefined;
 
-  const [actionTab, setActionTab] = useState<ActionTab>('PAYMENT');
+  const [rateModalOpen, setRateModalOpen] = useState(false);
 
   // Record Payment
   const [waterfallInput, setWaterfallInput] = useState('');
@@ -100,11 +106,6 @@ export default function LoanDetailScreen() {
   const [paymentDate, setPaymentDate] = useState(getTodayLocalDate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [referenceNo, setReferenceNo] = useState('');
-
-  // Add Principal (Top-up)
-  const [topUpAmount, setTopUpAmount] = useState('');
-  const [topUpDate, setTopUpDate] = useState(getTodayLocalDate());
-  const [topUpNote, setTopUpNote] = useState('');
 
   // Change Interest Rate
   const [newRate, setNewRate] = useState('');
@@ -287,66 +288,6 @@ export default function LoanDetailScreen() {
     }
   };
 
-  const commitTopUp = async (amountPaise: bigint) => {
-    try {
-      setSaving(true);
-      await addPrincipalTopUp({
-        loanId: loan.id,
-        amountPaise,
-        effectiveDate: topUpDate,
-        paymentMethod,
-        note: topUpNote.trim() || 'Additional principal',
-      });
-      showToast({
-        tone: 'success',
-        title: 'Principal Added',
-        subtitle: `${formatINR(amountPaise)} added from ${topUpDate}.`,
-      });
-      setTopUpAmount('');
-      setTopUpNote('');
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Could Not Add Principal',
-        subtitle: err instanceof Error ? err.message : 'Check amount and date.',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleTopUpPrincipal = async () => {
-    try {
-      assertNotFutureDate(topUpDate, getTodayLocalDate(), 'Principal top-up date');
-      assertOnOrAfterDate(topUpDate, loan.startDate, 'Principal top-up date', 'loan start date');
-      const amountPaise = rupeesToPaise(topUpAmount);
-      if (amountPaise <= 0n) {
-        showToast({
-          tone: 'warning',
-          title: 'Invalid Amount',
-          subtitle: 'Top-up principal must be greater than ₹0.',
-        });
-        return;
-      }
-      if (isLargeAmount(amountPaise)) {
-        setPendingConfirm({
-          title: 'Please Double-Check',
-          message: `Large top-up amount: ${formatINR(amountPaise)}.`,
-          confirmLabel: 'Confirm & Add',
-          onConfirm: () => commitTopUp(amountPaise),
-        });
-        return;
-      }
-      await commitTopUp(amountPaise);
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Could Not Add Principal',
-        subtitle: err instanceof Error ? err.message : 'Check amount and date.',
-      });
-    }
-  };
-
   const commitRateChange = async (ratePpm: bigint) => {
     try {
       setSaving(true);
@@ -359,6 +300,7 @@ export default function LoanDetailScreen() {
       });
       setNewRate('');
       setNewRateReason('');
+      setRateModalOpen(false);
       showToast({
         tone: 'success',
         title: 'Rate Updated',
@@ -570,28 +512,32 @@ export default function LoanDetailScreen() {
             </Text>
           </View>
         </View>
-        <Text style={[styles.termsMeta, { color: palette.textMuted }]}>
-          Started {loan.startDate}
-          {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
-          {loan.notes ? `\n${loan.notes}` : ''}
-        </Text>
+        <View style={styles.termsFooter}>
+          <Text style={[styles.termsMeta, { color: palette.textMuted, flex: 1 }]}>
+            Started {loan.startDate}
+            {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
+            {loan.notes ? `\n${loan.notes}` : ''}
+          </Text>
+          {!settled ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change interest rate"
+              onPress={() => setRateModalOpen(true)}
+              style={[
+                styles.changeRateBtn,
+                { backgroundColor: palette.surfaceSubtle, borderColor: palette.borderStrong },
+              ]}>
+              <Text style={[styles.changeRateText, { color: palette.text }]}>
+                Change Rate
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </Card>
 
-      {/* Manage Loan — Focused Segmented Action Switcher */}
-      <SectionHeader title="Manage Loan" />
-      <SegmentedControl
-        options={[
-          { value: 'PAYMENT', label: 'Payment' },
-          { value: 'TOP_UP', label: '+ Principal' },
-          { value: 'RATE', label: 'Rate' },
-        ]}
-        value={actionTab}
-        onChange={setActionTab}
-        accentColor={accent}
-      />
-
-      {actionTab === 'PAYMENT' ? (
-        <Card style={styles.formCard}>
+      {/* Dedicated Payment Section (separate from Loan Terms / Rate) */}
+      <SectionHeader title={isLent ? 'Receive Payment' : 'Make Payment'} />
+      <Card style={styles.formCard}>
           <Text style={[styles.helperText, { color: palette.textMuted }]}>
             Max due today: <Text style={{ color: accent, fontWeight: '700' }}>{formatINR(position.totalOutstandingPaise)}</Text>
             {' '}(Principal {formatINR(position.principalOutstandingPaise)} + Interest {formatINR(position.interestUnpaidPaise)}). Overpayments are blocked.
@@ -732,129 +678,6 @@ export default function LoanDetailScreen() {
             />
           )}
         </Card>
-      ) : null}
-
-      {actionTab === 'TOP_UP' ? (
-        <Card style={styles.formCard}>
-          <Text style={[styles.helperText, { color: palette.textMuted }]}>
-            Adds a new disbursement from the effective date onward. Past accrued interest stays unchanged.
-          </Text>
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="Extra Principal"
-                prefix="₹"
-                value={topUpAmount}
-                onChangeText={setTopUpAmount}
-                placeholder="10000"
-                keyboardType="decimal-pad"
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="Date"
-                value={topUpDate}
-                onChangeText={setTopUpDate}
-                placeholder="YYYY-MM-DD"
-              />
-            </View>
-          </View>
-          <Field
-            label="Note (Optional)"
-            value={topUpNote}
-            onChangeText={setTopUpNote}
-            placeholder="Top-up reason"
-          />
-          <Button
-            label={
-              saving
-                ? 'Saving...'
-                : !isOnline
-                  ? 'Offline — Read-Only'
-                  : '+ Add Principal'
-            }
-            onPress={handleTopUpPrincipal}
-            disabled={saving || !isOnline}
-          />
-        </Card>
-      ) : null}
-
-      {actionTab === 'RATE' ? (
-        <Card style={styles.formCard}>
-          <Text style={[styles.helperText, { color: palette.textMuted }]}>
-            Changes apply only from the effective date forward. Historical accruals keep the previous rate.
-          </Text>
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Field
-                label="New Rate"
-                suffix="%"
-                value={newRate}
-                onChangeText={setNewRate}
-                placeholder="1.5"
-                keyboardType="decimal-pad"
-              />
-            </View>
-            <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-                Period
-              </Text>
-              <SegmentedControl
-                options={[
-                  { value: 'MONTHLY', label: '/mo' },
-                  { value: 'ANNUAL', label: '/yr' },
-                ]}
-                value={newRatePeriod}
-                onChange={setNewRatePeriod}
-                accentColor={accent}
-              />
-            </View>
-          </View>
-          <Field
-            label="Effective From (YYYY-MM-DD)"
-            value={newRateDate}
-            onChangeText={setNewRateDate}
-          />
-          <Field
-            label="Reason (Optional)"
-            value={newRateReason}
-            onChangeText={setNewRateReason}
-            placeholder="Agreed rate revision"
-          />
-          <Button
-            label={
-              saving
-                ? 'Applying...'
-                : !isOnline
-                  ? 'Offline — Read-Only'
-                  : 'Apply Rate From Date'
-            }
-            variant="outline"
-            onPress={handleChangeRate}
-            disabled={saving || !isOnline}
-          />
-
-          <View style={[styles.divider, { backgroundColor: palette.border }]} />
-          <Text style={[styles.subHeading, { color: palette.textSecondary }]}>
-            Rate History ({ratePeriods.length})
-          </Text>
-          {ratePeriods.map((rp, idx) => (
-            <View
-              key={`${rp.effectiveFrom}-${idx}`}
-              style={[
-                styles.rateRow,
-                idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
-              ]}>
-              <Text style={[styles.rateValue, { color: palette.text }]}>
-                {formatRatePpm(rp.ratePpm, rp.ratePeriod)}
-              </Text>
-              <Text style={[styles.helperText, { color: palette.textMuted }]}>
-                Effective {rp.effectiveFrom}
-              </Text>
-            </View>
-          ))}
-        </Card>
-      ) : null}
 
       {/* Transaction History */}
       <SectionHeader
@@ -933,6 +756,116 @@ export default function LoanDetailScreen() {
           })
         )}
       </Card>
+
+      <Modal
+        visible={rateModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRateModalOpen(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setRateModalOpen(false)}
+          />
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: palette.text }]}>
+                Change Interest Rate
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close rate modal"
+                onPress={() => setRateModalOpen(false)}>
+                <Text style={[styles.changeRateText, { color: palette.textMuted }]}>
+                  Close
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalBody}
+              showsVerticalScrollIndicator={false}>
+              <Text style={[styles.helperText, { color: palette.textMuted }]}>
+                Changes apply only from the effective date forward. Past accruals keep the previous rate.
+              </Text>
+              <View style={styles.row}>
+                <View style={{ flex: 1 }}>
+                  <Field
+                    label="New Rate"
+                    suffix="%"
+                    value={newRate}
+                    onChangeText={setNewRate}
+                    placeholder="1.5"
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                    Period
+                  </Text>
+                  <SegmentedControl
+                    options={[
+                      { value: 'MONTHLY', label: '/mo' },
+                      { value: 'ANNUAL', label: '/yr' },
+                    ]}
+                    value={newRatePeriod}
+                    onChange={setNewRatePeriod}
+                    accentColor={accent}
+                  />
+                </View>
+              </View>
+              <Field
+                label="Effective From (YYYY-MM-DD)"
+                value={newRateDate}
+                onChangeText={setNewRateDate}
+              />
+              <Field
+                label="Reason (Optional)"
+                value={newRateReason}
+                onChangeText={setNewRateReason}
+                placeholder="Agreed rate revision"
+              />
+              <Button
+                label={
+                  saving
+                    ? 'Applying...'
+                    : !isOnline
+                      ? 'Offline — Read-Only'
+                      : 'Apply Rate From Date'
+                }
+                onPress={handleChangeRate}
+                disabled={saving || !isOnline}
+              />
+
+              <View style={[styles.divider, { backgroundColor: palette.border }]} />
+              <Text style={[styles.subHeading, { color: palette.textSecondary }]}>
+                Rate History ({ratePeriods.length})
+              </Text>
+              {ratePeriods.map((rp, idx) => (
+                <View
+                  key={`${rp.effectiveFrom}-${idx}`}
+                  style={[
+                    styles.rateRow,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                  ]}>
+                  <Text style={[styles.rateValue, { color: palette.text }]}>
+                    {formatRatePpm(rp.ratePpm, rp.ratePeriod)}
+                  </Text>
+                  <Text style={[styles.helperText, { color: palette.textMuted }]}>
+                    Effective {rp.effectiveFrom}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <ConfirmDialogModal
         visible={pendingConfirm !== null}
@@ -1076,5 +1009,47 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     paddingHorizontal: 6,
+  },
+  termsFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  changeRateBtn: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+  },
+  changeRateText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 21, 23, 0.36)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    borderTopWidth: 1,
+    padding: Spacing.lg,
+    maxHeight: '85%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  modalBody: {
+    gap: Spacing.md,
+    paddingBottom: Spacing.xl,
   },
 });
