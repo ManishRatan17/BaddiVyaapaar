@@ -116,8 +116,8 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   };
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1, backgroundColor: '#FAF9F7' }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
         <View style={styles.card}>
@@ -181,33 +181,36 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   );
 }
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, justifyContent: 'center', backgroundColor: '#eff6f4', padding: 22 },
+  page: { flexGrow: 1, justifyContent: 'center', backgroundColor: '#FAF9F7', padding: 22 },
   card: {
     alignSelf: 'center',
     width: '100%',
     maxWidth: 460,
     padding: 24,
-    backgroundColor: 'white',
-    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E8E6E1',
   },
-  brand: { fontWeight: '800', fontSize: 17, color: '#046851', marginBottom: 24 },
-  title: { fontSize: 26, fontWeight: '700', color: '#132f2c', marginBottom: 10 },
-  label: { fontSize: 14, fontWeight: '600', marginTop: 18, color: '#374e4c' },
+  brand: { fontWeight: '800', fontSize: 17, color: '#0B6B53', marginBottom: 24 },
+  title: { fontSize: 26, fontWeight: '700', color: '#141517', marginBottom: 10 },
+  label: { fontSize: 14, fontWeight: '600', marginTop: 18, color: '#3F444D' },
   field: {
     borderWidth: 1,
-    borderColor: '#98b4af',
+    borderColor: '#D5D1C8',
+    backgroundColor: '#FAF9F7',
     padding: 12,
-    borderRadius: 10,
-    color: '#132f2c',
+    borderRadius: 12,
+    color: '#141517',
     fontSize: 16,
     marginTop: 7,
   },
-  error: { color: '#a61f29', marginTop: 12 },
-  button: { backgroundColor: '#046851', padding: 16, borderRadius: 12, marginTop: 22 },
-  buttonText: { color: 'white', textAlign: 'center', fontWeight: '700', fontSize: 16 },
+  error: { color: '#BE123C', marginTop: 12, fontWeight: '600' },
+  button: { backgroundColor: '#0B6B53', padding: 16, borderRadius: 12, marginTop: 22 },
+  buttonText: { color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 16 },
   link: {
     textAlign: 'center',
-    color: '#046851',
+    color: '#0B6B53',
     paddingTop: 22,
     paddingBottom: 8,
     fontWeight: '600',

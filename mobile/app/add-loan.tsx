@@ -150,10 +150,10 @@ export default function AddLoanScreen() {
   const cardBg = isDark ? '#141920' : palette.card;
   const subtleBg = isDark ? '#1B222C' : palette.surfaceSubtle;
   const borderColor = isDark ? '#26303D' : palette.border;
-  const primaryNextBg = isDark ? '#FFFFFF' : '#111827';
-  const primaryNextFg = isDark ? '#0B0F14' : '#FFFFFF';
-  const saveCtaBg = direction === 'LENT' ? '#10B981' : '#D97706';
-  const saveCtaFg = '#062016';
+  const primaryNextBg = palette.text;
+  const primaryNextFg = '#FFFFFF';
+  const saveCtaBg = direction === 'LENT' ? palette.lent : palette.borrowed;
+  const saveCtaFg = '#FFFFFF';
 
   const handleBack = () => {
     if (step === 2) {

@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
 import { Radius, Spacing } from '@/constants/Colors';
 
 export type ToastTone = 'success' | 'error' | 'warning' | 'info';
@@ -20,59 +19,85 @@ const ToastContext = createContext<ToastContextValue>({
   showToast: () => {},
 });
 
-/** #10 Emerald Check Snackbar — global floating feedback toast. */
+const TONE_PALETTE: Record<
+  ToastTone,
+  { bg: string; border: string; accent: string; badgeBg: string; glyph: string }
+> = {
+  success: {
+    bg: '#E7F5F0',
+    border: '#0B6B53',
+    accent: '#0B6B53',
+    badgeBg: '#0B6B53',
+    glyph: '✓',
+  },
+  error: {
+    bg: '#FEECEC',
+    border: '#BE123C',
+    accent: '#BE123C',
+    badgeBg: '#BE123C',
+    glyph: '!',
+  },
+  warning: {
+    bg: '#FEF3E2',
+    border: '#B45309',
+    accent: '#B45309',
+    badgeBg: '#B45309',
+    glyph: '!',
+  },
+  info: {
+    bg: '#EFF6FF',
+    border: '#1D4ED8',
+    accent: '#1D4ED8',
+    badgeBg: '#1D4ED8',
+    glyph: 'i',
+  },
+};
+
+/** Global keyboard-aware floating feedback toast (success, error, warning, info). */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const isDark = useColorScheme() === 'dark';
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((next: ToastState) => {
     if (timerRef.current) clearTimeout(timerRef.current);
     setToast(next);
-    timerRef.current = setTimeout(() => setToast(null), 3200);
+    const durationMs = next.tone === 'error' || next.tone === 'warning' ? 4200 : 3200;
+    timerRef.current = setTimeout(() => setToast(null), durationMs);
   }, []);
 
   useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
     return () => {
+      showSub.remove();
+      hideSub.remove();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
-  const toneColors = toast
-    ? {
-        success: {
-          bg: isDark ? '#0B231B' : '#EBF8F4',
-          border: '#10B981',
-          accent: isDark ? '#34D399' : '#0B6B53',
-          glyph: '✓',
-        },
-        error: {
-          bg: isDark ? '#230D12' : '#FEECEC',
-          border: '#F43F5E',
-          accent: isDark ? '#FB7185' : '#B91C1C',
-          glyph: '!',
-        },
-        warning: {
-          bg: isDark ? '#241B0B' : '#FEF6E7',
-          border: '#F59E0B',
-          accent: isDark ? '#FBBF24' : '#B45309',
-          glyph: '!',
-        },
-        info: {
-          bg: isDark ? '#0E1B2E' : '#EFF6FF',
-          border: '#3B82F6',
-          accent: isDark ? '#60A5FA' : '#1D4ED8',
-          glyph: 'i',
-        },
-      }[toast.tone]
-    : null;
+  const toneColors = toast ? TONE_PALETTE[toast.tone] : null;
+  const bottomOffset = keyboardHeight > 0 ? keyboardHeight + Spacing.md : 78;
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
       {toast && toneColors ? (
-        <View pointerEvents="box-none" style={styles.overlay}>
+        <View
+          pointerEvents="box-none"
+          style={[styles.overlay, { bottom: bottomOffset }]}>
           <Pressable
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            accessibilityLabel={`${toast.title}${toast.subtitle ? `. ${toast.subtitle}` : ''}`}
             onPress={() => setToast(null)}
             style={[
               styles.snackbar,
@@ -81,17 +106,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 borderColor: toneColors.border,
               },
             ]}>
-            <View style={[styles.badge, { backgroundColor: toneColors.border }]}>
+            <View style={[styles.badge, { backgroundColor: toneColors.badgeBg }]}>
               <Text style={styles.badgeGlyph}>{toneColors.glyph}</Text>
             </View>
-            <View style={{ flex: 1, gap: 1 }}>
+            <View style={{ flex: 1, gap: 2 }}>
               <Text style={[styles.title, { color: toneColors.accent }]}>
                 {toast.title}
               </Text>
               {toast.subtitle ? (
                 <Text
-                  numberOfLines={2}
-                  style={[styles.subtitle, { color: isDark ? '#D1D5DB' : '#374151' }]}>
+                  numberOfLines={3}
+                  style={styles.subtitle}>
                   {toast.subtitle}
                 </Text>
               ) : null}
@@ -113,8 +138,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: Spacing.lg,
     right: Spacing.lg,
-    bottom: 78,
-    zIndex: 999,
+    zIndex: 9999,
+    elevation: 16,
   },
   snackbar: {
     flexDirection: 'row',
@@ -124,11 +149,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    shadowColor: '#000000',
+    shadowColor: '#141517',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.14,
     shadowRadius: 12,
-    elevation: 8,
+    elevation: 16,
   },
   badge: {
     width: 24,
@@ -137,8 +162,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeGlyph: { color: '#052E1C', fontSize: 13, fontWeight: '900' },
+  badgeGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
   title: { fontSize: 14, fontWeight: '800' },
-  subtitle: { fontSize: 12, lineHeight: 16 },
+  subtitle: { fontSize: 12, lineHeight: 16, color: '#3F444D' },
   dismiss: { fontSize: 12, fontWeight: '800', paddingHorizontal: 4 },
 });
