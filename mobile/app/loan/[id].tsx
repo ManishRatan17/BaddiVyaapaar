@@ -19,11 +19,6 @@ import {
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import {
-  filterEligibleAccounts,
-  paymentModeToAccountType,
-  resolveAccountForPaymentMode,
-} from '@/src/domain/accounts';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import {
   allocatePaymentWaterfall,
@@ -86,7 +81,6 @@ export default function LoanDetailScreen() {
   const palette = usePalette();
   const { showToast } = useToast();
   const {
-    accounts,
     isOnline,
     getLoanSummary,
     recordPayment,
@@ -104,7 +98,6 @@ export default function LoanDetailScreen() {
   const [principalInput, setPrincipalInput] = useState('');
   const [paymentDate, setPaymentDate] = useState(getTodayLocalDate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [accountId, setAccountId] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState('');
 
   // Add Principal (Top-up)
@@ -147,13 +140,6 @@ export default function LoanDetailScreen() {
   const accent = isLent ? palette.lent : palette.borrowed;
   const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
   const activeRate = ratePeriods[ratePeriods.length - 1];
-  const eligibleAccounts = filterEligibleAccounts(accounts);
-  const selectedAccount = resolveAccountForPaymentMode(
-    eligibleAccounts,
-    paymentMethod,
-    accountId
-  );
-  const effectiveAccountId = selectedAccount?.id ?? '';
 
   const reversedIds = new Set(
     events
@@ -215,7 +201,6 @@ export default function LoanDetailScreen() {
         loanId: loan.id,
         effectiveDate: paymentDate,
         paymentMethod,
-        accountId: effectiveAccountId || undefined,
         referenceNo: referenceNo.trim() || undefined,
         interestPaise,
         principalPaise,
@@ -308,7 +293,6 @@ export default function LoanDetailScreen() {
         amountPaise,
         effectiveDate: topUpDate,
         paymentMethod,
-        accountId: effectiveAccountId || undefined,
         note: topUpNote.trim() || 'Additional principal',
       });
       showToast({
@@ -671,15 +655,7 @@ export default function LoanDetailScreen() {
               return (
                 <Pressable
                   key={mode.value}
-                  onPress={() => {
-                    setPaymentMethod(mode.value);
-                    const match = resolveAccountForPaymentMode(
-                      eligibleAccounts,
-                      mode.value,
-                      ''
-                    );
-                    setAccountId(match?.id ?? '');
-                  }}
+                  onPress={() => setPaymentMethod(mode.value)}
                   style={[
                     styles.modePill,
                     {
@@ -709,52 +685,6 @@ export default function LoanDetailScreen() {
               );
             })}
           </View>
-          {eligibleAccounts.length > 0 ? (
-            <>
-              <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
-                Account
-              </Text>
-              <View style={styles.paymentModeRow}>
-                {eligibleAccounts.map((acc) => {
-                  const active = effectiveAccountId === acc.id;
-                  const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
-                  return (
-                    <Pressable
-                      key={acc.id}
-                      onPress={() => {
-                        setAccountId(acc.id);
-                        if (
-                          acc.type === 'CASH' ||
-                          acc.type === 'BANK' ||
-                          acc.type === 'UPI'
-                        ) {
-                          if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
-                            setPaymentMethod(acc.type);
-                          }
-                        }
-                      }}
-                      style={[
-                        styles.modePill,
-                        {
-                          backgroundColor: active ? activeFill : palette.card,
-                          borderColor: active ? accent : palette.border,
-                        },
-                      ]}>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          fontSize: 12,
-                          color: active ? palette.text : palette.textMuted,
-                          fontWeight: active ? '700' : '600',
-                        }}>
-                        {acc.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </>
-          ) : null}
           <Field
             label="UTR / Reference (Optional)"
             value={referenceNo}
@@ -816,52 +746,6 @@ export default function LoanDetailScreen() {
               />
             </View>
           </View>
-          {eligibleAccounts.length > 0 ? (
-            <>
-              <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
-                Account
-              </Text>
-              <View style={styles.paymentModeRow}>
-                {eligibleAccounts.map((acc) => {
-                  const active = effectiveAccountId === acc.id;
-                  const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
-                  return (
-                    <Pressable
-                      key={acc.id}
-                      onPress={() => {
-                        setAccountId(acc.id);
-                        if (
-                          acc.type === 'CASH' ||
-                          acc.type === 'BANK' ||
-                          acc.type === 'UPI'
-                        ) {
-                          if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
-                            setPaymentMethod(acc.type);
-                          }
-                        }
-                      }}
-                      style={[
-                        styles.modePill,
-                        {
-                          backgroundColor: active ? activeFill : palette.card,
-                          borderColor: active ? accent : palette.border,
-                        },
-                      ]}>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          fontSize: 12,
-                          color: active ? palette.text : palette.textMuted,
-                          fontWeight: active ? '700' : '600',
-                        }}>
-                        {acc.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </>
-          ) : null}
           <Field
             label="Note (Optional)"
             value={topUpNote}

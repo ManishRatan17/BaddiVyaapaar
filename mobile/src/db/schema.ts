@@ -193,4 +193,9 @@ export const MIGRATIONS: readonly Migration[] = [
     name: 'Calendar-month accrual on cloud loans',
     sql: 'ALTER TABLE loans ADD COLUMN calendar_month_proration INTEGER NOT NULL DEFAULT 0 CHECK(calendar_month_proration IN (0,1));',
   },
+  {
+    version: 4,
+    name: 'Owner-scoped balance snapshot',
+    sql: 'CREATE TABLE balance_snapshot(id INTEGER PRIMARY KEY CHECK(id=1), report TEXT NOT NULL);',
+  },
 ];

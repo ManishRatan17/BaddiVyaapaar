@@ -1,3 +1,4 @@
+import { readHistory, filterHistory } from '../../db/history.ts';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
@@ -72,7 +73,7 @@ describe('B09: Online ledger API client', () => {
       {
         personId: 'p-1',
         direction: 'LENT',
-        accountId: 'acc-upi',
+        paymentMethod: 'CHEQUE',
         effectiveDate: '2026-04-01',
         amountPaise: '1000000',
         monthlyRatePpm: '100000',
@@ -81,6 +82,9 @@ describe('B09: Online ledger API client', () => {
     );
 
     assert.equal(res.id, 'loan-1');
+    const payload=JSON.parse(String(calls[0].init.body));
+    assert.equal(payload.paymentMethod,'CHEQUE');
+    assert.equal('accountId' in payload,false);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, 'https://api.example.com/api/v1/loans');
     const headers = calls[0].init.headers as Record<string, string>;
@@ -105,7 +109,7 @@ describe('B09: Online ledger API client', () => {
           {
             paymentId: 'pay-1',
             expectedVersion: 1,
-            accountId: 'acc-upi',
+            paymentMethod: 'UPI',
             effectiveDate: '2026-04-02',
             amountPaise: '50000',
           },
@@ -283,6 +287,12 @@ describe('B10 & B12: Read-only SQLite cache & retired offline outbox', () => {
     };
 
     await replaceReadCacheAtomically(executor, snapshot);
+    const history = await readHistory(executor);
+    assert.equal(history.length, 2);
+    assert.equal(filterHistory(history, 'UPI', 'REVERSED', 'asha').length, 2);
+    assert.equal(filterHistory(history, 'BANK', 'ALL', '').length, 0);
+    assert.equal(history.find(row=>row.type==='REVERSAL')?.interestPaise, 0n);
+    assert.equal(history.find(row=>row.type==='REPAYMENT')?.interestPaise, 100000n);
 
     const meta = await getCacheMetadata(executor);
     assert.equal(meta.lastSyncedAtUtc, snapshot.syncedAtUtc);

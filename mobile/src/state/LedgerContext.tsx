@@ -24,18 +24,14 @@ import {
 } from '@/src/db/cache';
 import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
 import { runMigrations } from '@/src/db/migrate';
+import { readHistory,type HistoryEntry } from '@/src/db/history';
 import { createRepositories } from '@/src/db/repositories';
 import type {
   AccountRecord,
-  AccountType,
   LoanRecord,
   PersonRecord,
   SqlExecutor,
 } from '@/src/db/types';
-import {
-  paymentModeToAccountType,
-  resolveAccountForPaymentMode,
-} from '@/src/domain/accounts';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import {
   computeLoanPosition,
@@ -97,7 +93,6 @@ export interface AddLoanFormInput {
   startDate: LocalDate;
   maturityDate?: LocalDate;
   paymentMethod?: PaymentMethod;
-  accountId?: string;
   referenceNo?: string;
   notes?: string;
 }
@@ -106,7 +101,6 @@ export interface RecordPaymentFormInput {
   loanId: string;
   effectiveDate: LocalDate;
   paymentMethod: PaymentMethod;
-  accountId?: string;
   referenceNo?: string;
   note?: string;
   interestPaise: Paise;
@@ -143,6 +137,7 @@ interface LedgerContextValue {
   legacyPendingCount: number;
   serverReportTotals: AuthoritativeReportTotals | null;
   accountReconciliation: ServerAccountReconciliationResponse | null;
+  history: HistoryEntry[];
   people: PersonRecord[];
   accounts: AccountRecord[];
   lentSummaries: LoanSummary[];
@@ -150,11 +145,6 @@ interface LedgerContextValue {
   kpis: DashboardKPIs;
   getLoanSummary: (loanId: string) => LoanSummary | undefined;
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
-  addAccount: (input: {
-    name: string;
-    type: AccountType;
-    openingBalancePaise?: Paise;
-  }) => Promise<AccountRecord>;
   softDeletePerson: (personId: string) => Promise<void>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
@@ -163,7 +153,6 @@ interface LedgerContextValue {
     amountPaise: Paise;
     effectiveDate: LocalDate;
     paymentMethod: PaymentMethod;
-    accountId?: string;
     referenceNo?: string;
     note?: string;
   }) => Promise<void>;
@@ -228,6 +217,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const [people, setPeople] = useState<PersonRecord[]>([]);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [history,setHistory]=useState<HistoryEntry[]>([]);
   const [summaries, setSummaries] = useState<LoanSummary[]>([]);
   const [serverReportTotals, setServerReportTotals] =
     useState<AuthoritativeReportTotals | null>(null);
@@ -290,6 +280,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
+    const cachedReport=await executor.get<{report:string}>('SELECT report FROM balance_snapshot WHERE id=1');
+    setAccountReconciliation(cachedReport?JSON.parse(cachedReport.report):null);
+    setHistory(await readHistory(executor));
     setPeople(activePeople);
     setAccounts(activeAccounts);
     setSummaries(nextSummaries);
@@ -322,7 +315,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       try {
         const snapshot = await apiClient.fetchSnapshot();
         const recon=await apiClient.fetchAccountReconciliation(snapshot.snapshot);
-        await replaceReadCacheAtomically(executorRef.current!, snapshot);
+        await replaceReadCacheAtomically(executorRef.current!, snapshot,recon);
         await loadFromCache(executorRef.current!);
         if (snapshot.reports) {
           setServerReportTotals({
@@ -339,7 +332,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             },
           });
         }
-        setAccountReconciliation(recon);
         currentSnapshot.current=snapshot.snapshot;
         setConnectionStatus('online');
         setSyncError(null);
@@ -512,46 +504,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [assertOnlineWrite, refreshFromServer, handleWriteError]
   );
 
-  const addAccount = useCallback(
-    async (input: { name: string; type: AccountType; openingBalancePaise?: Paise }) => {
-      const client = assertOnlineWrite();
-      const trimmedName = input.name.trim();
-      if (trimmedName.length < 2) {
-        throw new Error('Account name must be at least 2 characters.');
-      }
-      if (input.type === 'WALLET') {
-        throw new Error('Only Cash, Bank, and UPI accounts are supported.');
-      }
-
-      try {
-        const created = await client.createAccount(
-          {
-            name: trimmedName,
-            accountType: input.type,
-            openingBalancePaise: (input.openingBalancePaise ?? 0n).toString(),
-          },
-          makeId('idem-acc')
-        );
-        await refreshFromServer(true);
-        const now = new Date().toISOString();
-        return {
-          id: created.id,
-          name: trimmedName,
-          type: input.type,
-          openingBalancePaise: input.openingBalancePaise ?? 0n,
-          archived: false,
-          deletedAtUtc: null,
-          version: Number(created.version ?? 1),
-          createdAtUtc: now,
-          updatedAtUtc: now,
-        };
-      } catch (err) {
-        return handleWriteError(err);
-      }
-    },
-    [assertOnlineWrite, refreshFromServer, handleWriteError]
-  );
-
   const softDeletePerson = useCallback(async (_personId: string) => {
     assertOnlineWrite();
     throw new Error(
@@ -568,17 +520,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         throw new Error(rateCheck.error);
       }
       const targetMode = input.paymentMethod ?? 'UPI';
-      const resolvedAccount = resolveAccountForPaymentMode(
-        accounts,
-        targetMode,
-        input.accountId
-      );
-      if (!resolvedAccount) {
-        const neededType = paymentModeToAccountType(targetMode);
-        throw new Error(
-          `No ${neededType} account found. Add a ${neededType} account in Accounts & Balances.`
-        );
-      }
 
       // Server expects monthlyRatePpm (convert annual to monthly equivalent if needed).
       const monthlyRatePpm =
@@ -591,7 +532,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           {
             personId: input.personId,
             direction: input.direction,
-            accountId: resolvedAccount.id,
+            paymentMethod: targetMode,
             effectiveDate: input.startDate,
             amountPaise: input.principalPaise.toString(),
             monthlyRatePpm: monthlyRatePpm.toString(),
@@ -627,7 +568,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return handleWriteError(err);
       }
     },
-    [assertOnlineWrite, accounts, refreshFromServer, handleWriteError]
+    [assertOnlineWrite, refreshFromServer, handleWriteError]
   );
 
   const recordPayment = useCallback(
@@ -645,17 +586,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         'Payment date',
         'loan start date'
       );
-      const resolvedAccount = resolveAccountForPaymentMode(
-        accounts,
-        input.paymentMethod,
-        input.accountId
-      );
-      if (!resolvedAccount) {
-        const neededType = paymentModeToAccountType(input.paymentMethod);
-        throw new Error(
-          `No ${neededType} account found. Add a ${neededType} account in Accounts & Balances.`
-        );
-      }
 
       const validation = validateRepaymentAgainstPosition(summary.position, {
         principalPaise: input.principalPaise,
@@ -683,7 +613,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           {
             paymentId,
             expectedVersion: summary.loan.version,
-            accountId: resolvedAccount.id,
+            paymentMethod: input.paymentMethod,
             effectiveDate: input.effectiveDate,
             amountPaise: totalPaise.toString(),
             referenceNo: input.referenceNo?.trim() || undefined,
@@ -696,7 +626,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return handleWriteError(err);
       }
     },
-    [assertOnlineWrite, accounts, summaries, refreshFromServer, handleWriteError]
+    [assertOnlineWrite, summaries, refreshFromServer, handleWriteError]
   );
 
   const addPrincipalTopUp = useCallback(
@@ -705,7 +635,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       amountPaise: Paise;
       effectiveDate: LocalDate;
       paymentMethod: PaymentMethod;
-      accountId?: string;
       referenceNo?: string;
       note?: string;
     }) => {
@@ -812,6 +741,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       legacyPendingCount,
       serverReportTotals,
       accountReconciliation,
+      history,
       people,
       accounts,
       lentSummaries,
@@ -819,7 +749,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
-      addAccount,
       softDeletePerson,
       addLoan,
       recordPayment,
@@ -842,6 +771,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       legacyPendingCount,
       serverReportTotals,
       accountReconciliation,
+      history,
       people,
       accounts,
       lentSummaries,
@@ -849,7 +779,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
-      addAccount,
       softDeletePerson,
       addLoan,
       recordPayment,

@@ -125,6 +125,7 @@ export interface ServerAccountReconciliationRow {
 }
 
 export interface ServerAccountReconciliationResponse {
+  balances: Array<Pick<ServerAccountReconciliationRow,'accountType'|'currentBalancePaise'|'receivedPaise'|'paidPaise'|'openingPaise'>>;
   accounts: ServerAccountReconciliationRow[];
   totals: {
     openingPaise: string;
@@ -174,16 +175,11 @@ export interface CreatePersonPayload {
   notes?: string;
 }
 
-export interface CreateAccountPayload {
-  name: string;
-  accountType: 'CASH' | 'BANK' | 'UPI';
-  openingBalancePaise: string;
-}
 
 export interface CreateLoanPayload {
   personId: string;
   direction: Direction;
-  accountId: string;
+  paymentMethod: PaymentMethod;
   effectiveDate: LocalDate;
   amountPaise: string;
   monthlyRatePpm: string;
@@ -195,7 +191,7 @@ export interface CreateLoanPayload {
 export interface CreateRepaymentPayload {
   paymentId: string;
   expectedVersion: number;
-  accountId: string;
+  paymentMethod: PaymentMethod;
   effectiveDate: LocalDate;
   amountPaise: string;
   referenceNo?: string;
@@ -224,8 +220,11 @@ function errorMessageForCode(code: string, status: number): string {
       return 'Future dates are not allowed for financial transactions.';
     case 'INVALID_MATURITY':
       return 'Maturity date must be on or after the disbursement date.';
+    case 'PAYMENT_METHOD_REQUIRED':
+      return 'Choose Cash, Bank, UPI or Cheque.';
+    case 'PAYMENT_ACCOUNT_MISMATCH':
     case 'INVALID_ACCOUNT':
-      return 'Please select a valid Cash, Bank, or UPI account.';
+      return 'The payment method could not be linked. Refresh and try again.';
     case 'INVALID_PERSON':
       return 'Selected person was not found on the server.';
     case 'VERSION_CONFLICT':
@@ -237,7 +236,7 @@ function errorMessageForCode(code: string, status: number): string {
     case 'OVERPAYMENT':
       return 'Payment exceeds the total amount currently due.';
     case 'DUPLICATE_REFERENCE':
-      return 'This UTR / reference number was already used on the selected account.';
+      return 'This UTR / reference number was already used for this balance.';
     case 'IDEMPOTENCY_CONFLICT':
       return 'Conflicting retry detected. Please refresh before submitting again.';
     case 'DUPLICATE_EVENT':
@@ -437,17 +436,6 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       idempotencyKey: string,
     ): Promise<{ id: string; version: string }> {
       return request('/api/v1/people', {
-        method: 'POST',
-        body: payload,
-        idempotencyKey,
-      });
-    },
-
-    async createAccount(
-      payload: CreateAccountPayload,
-      idempotencyKey: string,
-    ): Promise<{ id: string; version: string }> {
-      return request('/api/v1/accounts', {
         method: 'POST',
         body: payload,
         idempotencyKey,

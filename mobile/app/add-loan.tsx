@@ -22,11 +22,6 @@ import {
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import {
-  filterEligibleAccounts,
-  paymentModeToAccountType,
-  resolveAccountForPaymentMode,
-} from '@/src/domain/accounts';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import {
@@ -101,7 +96,7 @@ export default function AddLoanScreen() {
   const scheme = useColorScheme();
   const palette = usePalette();
   const isDark = scheme === 'dark';
-  const { people, accounts, isOnline, addLoan } = useLedger();
+  const { people, isOnline, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
   const [pendingLoanConfirm, setPendingLoanConfirm] = useState<{
@@ -127,7 +122,6 @@ export default function AddLoanScreen() {
   const interestMethod: InterestMethod = 'REDUCING_SIMPLE';
   const dayCountConvention: DayCountConvention = 'ACTUAL_ACTUAL';
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
-  const [accountId, setAccountId] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -138,16 +132,6 @@ export default function AddLoanScreen() {
     [people, effectivePersonId]
   );
 
-  const eligibleAccounts = useMemo(
-    () => filterEligibleAccounts(accounts),
-    [accounts]
-  );
-
-  const selectedAccount = useMemo(
-    () => resolveAccountForPaymentMode(eligibleAccounts, paymentMethod, accountId),
-    [eligibleAccounts, paymentMethod, accountId]
-  );
-  const effectiveAccountId = selectedAccount?.id ?? '';
 
   const parsedAmountPaise = useMemo(() => {
     try {
@@ -235,7 +219,6 @@ export default function AddLoanScreen() {
         startDate,
         maturityDate: trimmedMaturity,
         paymentMethod,
-        accountId: effectiveAccountId || undefined,
         referenceNo: referenceNo.trim() || undefined,
         notes: notes.trim() || undefined,
       });
@@ -645,15 +628,7 @@ export default function AddLoanScreen() {
                   return (
                     <Pressable
                       key={mode.value}
-                      onPress={() => {
-                        setPaymentMethod(mode.value);
-                        const match = resolveAccountForPaymentMode(
-                          eligibleAccounts,
-                          mode.value,
-                          ''
-                        );
-                        setAccountId(match?.id ?? '');
-                      }}
+                      onPress={() => setPaymentMethod(mode.value)}
                       style={[
                         styles.modePill,
                         {
@@ -686,76 +661,6 @@ export default function AddLoanScreen() {
                   );
                 })}
               </View>
-
-              {/* Account Selector (synced with backend accounts schema) */}
-              {eligibleAccounts.length > 0 ? (
-                <View style={{ gap: 6, marginTop: 2 }}>
-                  <Text style={[styles.sectionLabel, { color: palette.textSecondary, fontSize: 12 }]}>
-                    Account
-                  </Text>
-                  <View style={styles.paymentModeRow}>
-                    {eligibleAccounts.map((acc) => {
-                      const active = effectiveAccountId === acc.id;
-                      const activeBorder = direction === 'LENT' ? '#10B981' : '#F59E0B';
-                      const activeFill =
-                        direction === 'LENT'
-                          ? isDark
-                            ? 'rgba(16, 185, 129, 0.14)'
-                            : '#E6F4F0'
-                          : isDark
-                            ? 'rgba(245, 158, 11, 0.14)'
-                            : '#FEF3E2';
-                      return (
-                        <Pressable
-                          key={acc.id}
-                          onPress={() => {
-                            setAccountId(acc.id);
-                            if (
-                              acc.type === 'CASH' ||
-                              acc.type === 'BANK' ||
-                              acc.type === 'UPI'
-                            ) {
-                              if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
-                                setPaymentMethod(acc.type);
-                              }
-                            }
-                          }}
-                          style={[
-                            styles.modePill,
-                            {
-                              backgroundColor: active ? activeFill : cardBg,
-                              borderColor: active ? activeBorder : borderColor,
-                            },
-                          ]}>
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.modePillText,
-                              {
-                                color: active ? palette.text : palette.textMuted,
-                                fontWeight: active ? '700' : '600',
-                              },
-                            ]}>
-                            {acc.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-
-              {!selectedAccount ? (
-                <InlineBanner
-                  tone="warning"
-                  title={`No ${paymentModeToAccountType(paymentMethod)} Account`}
-                  message={`Add a ${paymentModeToAccountType(
-                    paymentMethod
-                  )} account before saving with ${paymentMethod}.`}
-                  actionLabel="Add Account"
-                  onAction={() => router.push('/accounts')}
-                />
-              ) : null}
 
               {/* Optional UTR / Reference */}
               <View style={[styles.utrBox, { backgroundColor: cardBg, borderColor }]}>

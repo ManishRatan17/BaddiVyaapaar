@@ -12,7 +12,8 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
-import { buildTransactionLog } from '@/src/domain/reports';
+import {filterHistory} from '@/src/db/history';
+import type { PaymentMethod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 
 type TxFilter = 'ALL' | 'LENT' | 'BORROWED' | 'REVERSED';
@@ -27,28 +28,13 @@ function formatRecordedTime(iso?: string): string {
 export default function TransactionsScreen() {
   const router = useRouter();
   const palette = usePalette();
-  const { lentSummaries, borrowedSummaries } = useLedger();
+  const { history } = useLedger();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<TxFilter>('ALL');
 
-  const reportLoans = useMemo(
-    () =>
-      [...lentSummaries, ...borrowedSummaries].map((s) => ({
-        loanId: s.loan.id,
-        personName: s.person.name,
-        direction: s.loan.direction,
-        startDate: s.loan.startDate,
-        position: s.position,
-        events: s.events,
-      })),
-    [lentSummaries, borrowedSummaries]
-  );
-
-  const entries = useMemo(
-    () => buildTransactionLog(reportLoans, { search, filter }),
-    [reportLoans, search, filter]
-  );
+  const [method,setMethod]=useState<PaymentMethod|'ALL'>('ALL');
+  const entries=useMemo(()=>filterHistory(history,method,filter,search),[history,method,filter,search]);
 
   return (
     <ScrollView
@@ -72,6 +58,15 @@ export default function TransactionsScreen() {
         ]}
       />
 
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+        {(['ALL','CASH','BANK','UPI','CHEQUE'] as const).map(mode=>(
+          <Pressable key={mode} accessibilityRole="button" accessibilityState={{selected:method===mode}}
+            onPress={()=>setMethod(mode)}
+            style={{backgroundColor:method===mode?palette.tint:palette.surfaceSubtle,paddingHorizontal:12,paddingVertical:12,borderRadius:20}}>
+            <Text style={{color:method===mode?'white':palette.text,fontWeight:'600'}}>{({ALL:'All',CASH:'Cash',BANK:'Bank',UPI:'UPI',CHEQUE:'Cheque'})[mode]}</Text>
+          </Pressable>
+        ))}
+      </View>
       <SegmentedControl
         options={[
           { value: 'ALL', label: 'All' },
@@ -90,13 +85,14 @@ export default function TransactionsScreen() {
       {entries.length === 0 ? (
         <SearchZeroMatchCard
           filterLabel={
-            [filter !== 'ALL' ? filter : null, search.trim() || null]
+            [method!=='ALL'?method:null,filter !== 'ALL' ? filter : null, search.trim() || null]
               .filter(Boolean)
               .join(' + ') || 'All Transactions'
           }
           onClear={() => {
             setSearch('');
             setFilter('ALL');
+            setMethod('ALL');
           }}
         />
       ) : (
@@ -113,8 +109,9 @@ export default function TransactionsScreen() {
 
             return (
               <Pressable
-                key={`${entry.loanId}-${entry.eventId}`}
-                onPress={() => router.push(`/loan/${entry.loanId}`)}
+                key={entry.eventId}
+                disabled={!entry.loanId}
+                onPress={() => entry.loanId && router.push(`/loan/${entry.loanId}`)}
                 style={({ pressed }) => [
                   styles.row,
                   idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },

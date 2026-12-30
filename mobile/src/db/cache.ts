@@ -1,4 +1,4 @@
-import type { CloudSnapshot } from '../api/ledgerApiClient.ts';
+import type { CloudSnapshot,ServerAccountReconciliationResponse } from '../api/ledgerApiClient.ts';
 import type { SqlExecutor } from './types.ts';
 
 export const CLOUD_SNAPSHOT_CHECKPOINT_KEY = 'cloud_snapshot';
@@ -12,6 +12,7 @@ export const DEFAULT_CACHE_STALE_MS = 5 * 60 * 1000;
 export async function clearReadCacheAtomically(db: SqlExecutor): Promise<void> {
   const now = new Date().toISOString();
   await db.withTransaction(async (tx) => {
+    await tx.run('DELETE FROM balance_snapshot');
     await tx.run('DELETE FROM transaction_allocations;');
     await tx.run('DELETE FROM transactions WHERE reverses_event_id IS NOT NULL;');
     await tx.run('DELETE FROM transactions;');
@@ -114,7 +115,8 @@ export async function getCacheMetadata(db: SqlExecutor): Promise<CacheMetadata> 
  */
 export async function replaceReadCacheAtomically(
   db: SqlExecutor,
-  snapshot: CloudSnapshot
+  snapshot: CloudSnapshot,
+  report?:ServerAccountReconciliationResponse
 ): Promise<void> {
   const syncedAt = snapshot.syncedAtUtc;
 
@@ -258,6 +260,8 @@ export async function replaceReadCacheAtomically(
     }
 
     // 5. Checkpoint last successful server sync timestamp
+    await tx.run('DELETE FROM balance_snapshot');
+    if(report)await tx.run('INSERT INTO balance_snapshot(id,report) VALUES(1,?)',[JSON.stringify(report)]);
     await tx.run(
       `INSERT INTO sync_checkpoints (device_id, last_pulled_at_utc, last_server_cursor, updated_at_utc)
        VALUES (?, ?, 0, ?)

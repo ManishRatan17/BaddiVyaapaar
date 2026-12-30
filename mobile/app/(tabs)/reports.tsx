@@ -139,7 +139,7 @@ export default function ReportsScreen() {
       <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
         <View style={{ flex: 1 }}>
           <Button
-            label="Accounts & Balances"
+            label="Balances"
             variant="outline"
             compact
             onPress={() => router.push('/accounts')}
@@ -147,7 +147,7 @@ export default function ReportsScreen() {
         </View>
         <View style={{ flex: 1 }}>
           <Button
-            label="Transaction Log"
+            label="Transactions"
             variant="outline"
             compact
             onPress={() => router.push('/transactions')}
@@ -429,7 +429,7 @@ export default function ReportsScreen() {
         />
       ) : null}
       <Button
-        label="View Full Transaction Log"
+        label="View Full Transactions"
         variant="soft"
         onPress={() => router.push('/transactions')}
       />
