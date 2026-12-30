@@ -109,7 +109,7 @@ describe('SQLite ledger schema & repositories', () => {
     assert.equal(duplicatePost.eventId, 'ev-pay-1');
 
     const terms = await repos.loans.getTerms('l-1');
-    assert.ok(terms);
+    if (!terms) throw new Error('Expected loan terms to exist');
     const events = await repos.ledger.listEventsForLoan('l-1');
     const pos = computeLoanPosition(terms, events, '2026-01-31');
 
@@ -164,7 +164,7 @@ describe('SQLite ledger schema & repositories', () => {
     });
 
     const terms = await repos.loans.getTerms('l-1');
-    assert.ok(terms);
+    if (!terms) throw new Error('Expected loan terms to exist');
     const events = await repos.ledger.listEventsForLoan('l-1');
     const pos = computeLoanPosition(terms, events, '2026-01-31');
 
@@ -312,9 +312,79 @@ describe('SQLite ledger schema & repositories', () => {
     const activePeople = await repos.people.list();
     assert.equal(activePeople.length, 0);
     const archivedPerson = await repos.people.getById('p-1');
-    assert.ok(archivedPerson);
+    if (!archivedPerson) throw new Error('Expected soft-deleted person to remain in DB');
     assert.equal(archivedPerson.archived, true);
     assert.ok(archivedPerson.deletedAtUtc);
     assert.equal(archivedPerson.version, 2);
+  });
+
+  it('persists optional maturityDate accurately in SQLite', async () => {
+    const { executor } = createInMemoryExecutor();
+    await runMigrations(executor);
+    const repos = createRepositories(executor);
+
+    await repos.people.create({ id: 'p-mat', name: 'Meera Nair' });
+    await repos.loans.create({
+      id: 'l-mat',
+      personId: 'p-mat',
+      direction: 'LENT',
+      agreedPrincipalPaise: rupeesToPaise('15000'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'ACTUAL_365',
+      startDate: '2026-02-01',
+      maturityDate: '2026-08-01',
+      ratePeriodId: 'rp-mat',
+      initialRatePpm: percentToRatePpm('1.5'),
+      initialRatePeriod: 'MONTHLY',
+    });
+
+    const created = await repos.loans.getById('l-mat');
+    if (!created) throw new Error('Expected created loan to exist');
+    assert.equal(created.startDate, '2026-02-01');
+    assert.equal(created.maturityDate, '2026-08-01');
+  });
+
+  it('persists Cash/Bank/UPI accounts and links initial disbursement accountId', async () => {
+    const { executor } = createInMemoryExecutor();
+    await runMigrations(executor);
+    const repos = createRepositories(executor);
+
+    await repos.accounts.create({ id: 'acc-cash', name: 'Cash', type: 'CASH', openingBalancePaise: 0n });
+    await repos.accounts.create({ id: 'acc-bank', name: 'Bank', type: 'BANK', openingBalancePaise: 0n });
+    await repos.accounts.create({ id: 'acc-upi', name: 'UPI', type: 'UPI', openingBalancePaise: 0n });
+
+    const activeAccounts = await repos.accounts.list();
+    assert.deepEqual(
+      activeAccounts.map((a) => a.type).sort(),
+      ['BANK', 'CASH', 'UPI']
+    );
+
+    await repos.people.create({ id: 'p-acc', name: 'Vikram Rao' });
+    await repos.loans.create({
+      id: 'l-acc',
+      personId: 'p-acc',
+      direction: 'LENT',
+      agreedPrincipalPaise: rupeesToPaise('10000'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'ACTUAL_365',
+      startDate: '2026-03-01',
+      ratePeriodId: 'rp-acc',
+      initialRatePpm: percentToRatePpm('2'),
+      initialRatePeriod: 'MONTHLY',
+      initialDisbursement: {
+        eventId: 'ev-acc-disb',
+        idempotencyKey: 'idem-acc-disb',
+        effectiveDate: '2026-03-01',
+        paymentMethod: 'UPI',
+        accountId: 'acc-upi',
+        amountPaise: rupeesToPaise('10000'),
+      },
+    });
+
+    const row = await executor.get<{ account_id: string | null }>(
+      'SELECT account_id FROM transaction_allocations WHERE transaction_id = ?;',
+      ['ev-acc-disb']
+    );
+    assert.equal(row?.account_id, 'acc-upi');
   });
 });

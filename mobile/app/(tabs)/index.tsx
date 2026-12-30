@@ -451,7 +451,9 @@ export default function HomeDashboardScreen() {
                         ? ` · ${formatRateCompact(latestRate.ratePpm, latestRate.ratePeriod)}`
                         : ''}
                       {` · ${
-                        item.loan.interestMethod === 'FLAT_SIMPLE' ? 'Flat' : 'Reducing'
+                        item.loan.interestMethod === 'FLAT_SIMPLE'
+                          ? 'Flat Simple'
+                          : 'Reducing Simple'
                       }`}
                     </Text>
                   </View>

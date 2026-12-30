@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -21,7 +21,6 @@ import { Radius, Spacing } from '@/constants/Colors';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import {
   allocatePaymentWaterfall,
-  getReversalRemainingMs,
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
@@ -51,7 +50,7 @@ function formatDayCount(convention: string): string {
 }
 
 function formatMethod(method: string): string {
-  return method === 'FLAT_SIMPLE' ? 'Flat Simple' : 'Reducing';
+  return method === 'FLAT_SIMPLE' ? 'Flat Simple' : 'Reducing Simple';
 }
 
 function formatEventLabel(type: string): string {
@@ -81,11 +80,11 @@ export default function LoanDetailScreen() {
   const palette = usePalette();
   const { showToast } = useToast();
   const {
+    accounts,
     getLoanSummary,
     recordPayment,
     addPrincipalTopUp,
     changeInterestRate,
-    reversePayment,
   } = useLedger();
 
   const summary = id ? getLoanSummary(id) : undefined;
@@ -98,6 +97,7 @@ export default function LoanDetailScreen() {
   const [principalInput, setPrincipalInput] = useState('');
   const [paymentDate, setPaymentDate] = useState(getTodayLocalDate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
+  const [accountId, setAccountId] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState('');
 
   // Add Principal (Top-up)
@@ -117,28 +117,12 @@ export default function LoanDetailScreen() {
     subtitle: string;
     shareText: string;
   } | null>(null);
-  const [pendingReverseId, setPendingReverseId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     message: string;
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const hasReversibleEvent = summary
-    ? summary.events.some(
-        (e) =>
-          (e.type === 'REPAYMENT' || e.type === 'DISBURSEMENT') &&
-          getReversalRemainingMs(e.recordedAtUtc, nowMs) > 0
-      )
-    : false;
-
-  useEffect(() => {
-    if (!hasReversibleEvent) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [hasReversibleEvent]);
 
   if (!summary) {
     return (
@@ -156,6 +140,10 @@ export default function LoanDetailScreen() {
   const accent = isLent ? palette.lent : palette.borrowed;
   const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
   const activeRate = ratePeriods[ratePeriods.length - 1];
+  const effectiveAccountId =
+    accountId && accounts.some((a) => a.id === accountId)
+      ? accountId
+      : accounts.find((a) => a.type === paymentMethod)?.id ?? accounts[0]?.id ?? '';
 
   const reversedIds = new Set(
     events
@@ -217,6 +205,7 @@ export default function LoanDetailScreen() {
         loanId: loan.id,
         effectiveDate: paymentDate,
         paymentMethod,
+        accountId: effectiveAccountId || undefined,
         referenceNo: referenceNo.trim() || undefined,
         interestPaise,
         principalPaise,
@@ -309,6 +298,7 @@ export default function LoanDetailScreen() {
         amountPaise,
         effectiveDate: topUpDate,
         paymentMethod,
+        accountId: effectiveAccountId || undefined,
         note: topUpNote.trim() || 'Additional principal',
       });
       showToast({
@@ -426,34 +416,6 @@ export default function LoanDetailScreen() {
         tone: 'error',
         title: 'Could Not Change Rate',
         subtitle: err instanceof Error ? err.message : 'Check rate and effective date.',
-      });
-    }
-  };
-
-  const handleReverse = (eventId: string) => {
-    setPendingReverseId(eventId);
-  };
-
-  const executeReverse = async () => {
-    if (!pendingReverseId) return;
-    const eventId = pendingReverseId;
-    setPendingReverseId(null);
-    try {
-      await reversePayment({
-        loanId: loan.id,
-        eventId,
-        reason: 'Reversed by user',
-      });
-      showToast({
-        tone: 'success',
-        title: 'Transaction Reversed',
-        subtitle: 'An immutable reversal entry was posted to the ledger.',
-      });
-    } catch (err) {
-      showToast({
-        tone: 'error',
-        title: 'Cannot Reverse',
-        subtitle: err instanceof Error ? err.message : 'Unexpected error',
       });
     }
   };
@@ -698,7 +660,11 @@ export default function LoanDetailScreen() {
               return (
                 <Pressable
                   key={mode.value}
-                  onPress={() => setPaymentMethod(mode.value)}
+                  onPress={() => {
+                    setPaymentMethod(mode.value);
+                    const match = accounts.find((a) => a.type === mode.value);
+                    if (match) setAccountId(match.id);
+                  }}
                   style={[
                     styles.modePill,
                     {
@@ -728,6 +694,41 @@ export default function LoanDetailScreen() {
               );
             })}
           </View>
+          {accounts.length > 0 ? (
+            <>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
+                Account
+              </Text>
+              <View style={styles.paymentModeRow}>
+                {accounts.map((acc) => {
+                  const active = effectiveAccountId === acc.id;
+                  const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
+                  return (
+                    <Pressable
+                      key={acc.id}
+                      onPress={() => setAccountId(acc.id)}
+                      style={[
+                        styles.modePill,
+                        {
+                          backgroundColor: active ? activeFill : palette.card,
+                          borderColor: active ? accent : palette.border,
+                        },
+                      ]}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 12,
+                          color: active ? palette.text : palette.textMuted,
+                          fontWeight: active ? '700' : '600',
+                        }}>
+                        {acc.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
           <Field
             label="UTR / Reference (Optional)"
             value={referenceNo}
@@ -783,6 +784,41 @@ export default function LoanDetailScreen() {
               />
             </View>
           </View>
+          {accounts.length > 0 ? (
+            <>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
+                Account
+              </Text>
+              <View style={styles.paymentModeRow}>
+                {accounts.map((acc) => {
+                  const active = effectiveAccountId === acc.id;
+                  const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
+                  return (
+                    <Pressable
+                      key={acc.id}
+                      onPress={() => setAccountId(acc.id)}
+                      style={[
+                        styles.modePill,
+                        {
+                          backgroundColor: active ? activeFill : palette.card,
+                          borderColor: active ? accent : palette.border,
+                        },
+                      ]}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 12,
+                          color: active ? palette.text : palette.textMuted,
+                          fontWeight: active ? '700' : '600',
+                        }}>
+                        {acc.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
           <Field
             label="Note (Optional)"
             value={topUpNote}
@@ -884,14 +920,6 @@ export default function LoanDetailScreen() {
           orderedEvents.map((ev, idx) => {
             const isReversed = reversedIds.has(ev.id);
             const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
-            const remainingMs = getReversalRemainingMs(ev.recordedAtUtc, nowMs);
-            const canReverse =
-              (ev.type === 'REPAYMENT' || ev.type === 'DISBURSEMENT') &&
-              !isReversed &&
-              remainingMs > 0;
-            const remainingSecs = Math.ceil(remainingMs / 1000);
-            const mins = Math.floor(remainingSecs / 60);
-            const secs = String(remainingSecs % 60).padStart(2, '0');
 
             const tone =
               ev.type === 'REVERSAL' || isReversed
@@ -948,31 +976,12 @@ export default function LoanDetailScreen() {
                     {ev.note ? ` · ${ev.note}` : ''}
                   </Text>
                 </View>
-
-                {canReverse ? (
-                  <Button
-                    label={`Reverse (${mins}:${secs})`}
-                    variant="danger"
-                    compact
-                    onPress={() => handleReverse(ev.id)}
-                  />
-                ) : null}
               </View>
             );
           })
         )}
       </Card>
 
-      <ConfirmDialogModal
-        visible={pendingReverseId !== null}
-        title="Reverse Transaction?"
-        message="This posts an immutable reversal entry and preserves full audit history. This action cannot be undone."
-        cancelLabel="Keep Entry"
-        confirmLabel="Yes, Reverse"
-        tone="danger"
-        onCancel={() => setPendingReverseId(null)}
-        onConfirm={executeReverse}
-      />
       <ConfirmDialogModal
         visible={pendingConfirm !== null}
         title={pendingConfirm?.title ?? ''}

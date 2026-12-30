@@ -103,6 +103,7 @@ export interface CreateLoanInput {
     idempotencyKey: string;
     effectiveDate: LocalDate;
     paymentMethod?: PaymentMethod;
+    accountId?: string;
     referenceNo?: string;
     amountPaise: Paise;
     isOpeningBalance?: boolean;

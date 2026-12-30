@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "BaddiVyaapaar",
+    "slug": "baddiyaapaar",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobile",
+    "scheme": "baddiyaapaar",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true

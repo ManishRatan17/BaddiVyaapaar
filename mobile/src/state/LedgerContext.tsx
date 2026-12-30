@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { openExpoSqliteExecutor } from '@/src/db/expoSqliteAdapter';
 import { runMigrations } from '@/src/db/migrate';
 import { createRepositories } from '@/src/db/repositories';
-import type { LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
+import type { AccountRecord, AccountType, LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import {
   computeLoanPosition,
@@ -65,6 +65,7 @@ export interface AddLoanFormInput {
   startDate: LocalDate;
   maturityDate?: LocalDate;
   paymentMethod?: PaymentMethod;
+  accountId?: string;
   referenceNo?: string;
   notes?: string;
 }
@@ -73,6 +74,7 @@ export interface RecordPaymentFormInput {
   loanId: string;
   effectiveDate: LocalDate;
   paymentMethod: PaymentMethod;
+  accountId?: string;
   referenceNo?: string;
   note?: string;
   interestPaise: Paise;
@@ -86,11 +88,17 @@ interface LedgerContextValue {
   error: string | null;
   isWebFallback: boolean;
   people: PersonRecord[];
+  accounts: AccountRecord[];
   lentSummaries: LoanSummary[];
   borrowedSummaries: LoanSummary[];
   kpis: DashboardKPIs;
   getLoanSummary: (loanId: string) => LoanSummary | undefined;
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
+  addAccount: (input: {
+    name: string;
+    type: AccountType;
+    openingBalancePaise?: Paise;
+  }) => Promise<AccountRecord>;
   softDeletePerson: (personId: string) => Promise<void>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
@@ -99,6 +107,7 @@ interface LedgerContextValue {
     amountPaise: Paise;
     effectiveDate: LocalDate;
     paymentMethod: PaymentMethod;
+    accountId?: string;
     referenceNo?: string;
     note?: string;
   }) => Promise<void>;
@@ -109,7 +118,6 @@ interface LedgerContextValue {
     ratePeriod: RatePeriod;
     reason?: string;
   }) => Promise<void>;
-  reversePayment: (params: { loanId: string; eventId: string; reason: string }) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -135,6 +143,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [people, setPeople] = useState<PersonRecord[]>([]);
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [summaries, setSummaries] = useState<LoanSummary[]>([]);
 
   const isWebFallback = Platform.OS === 'web';
@@ -142,6 +151,28 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const loadAll = useCallback(async (executor: SqlExecutor) => {
     const repos = createRepositories(executor);
     const asOfDate = getTodayLocalDate();
+
+    // Ensure default Cash, Bank, and UPI accounts exist for seamless payment source tracking.
+    let activeAccounts = await repos.accounts.list();
+    if (activeAccounts.length === 0) {
+      const defaults: ReadonlyArray<{ id: string; name: string; type: AccountType }> = [
+        { id: 'acc-cash', name: 'Cash', type: 'CASH' },
+        { id: 'acc-bank', name: 'Bank', type: 'BANK' },
+        { id: 'acc-upi', name: 'UPI', type: 'UPI' },
+      ];
+      for (const acc of defaults) {
+        const existing = await repos.accounts.getById(acc.id);
+        if (!existing) {
+          await repos.accounts.create({
+            id: acc.id,
+            name: acc.name,
+            type: acc.type,
+            openingBalancePaise: 0n,
+          });
+        }
+      }
+      activeAccounts = await repos.accounts.list();
+    }
 
     // Load archived/soft-deleted people too so their financial records, loans, and reports stay intact.
     const [allPeopleIncludingDeleted, lentLoans, borrowedLoans] = await Promise.all([
@@ -179,6 +210,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     }
 
     setPeople(activePeople);
+    setAccounts(activeAccounts);
     setSummaries(nextSummaries);
   }, []);
 
@@ -244,6 +276,26 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [loadAll]
   );
 
+  const addAccount = useCallback(
+    async (input: { name: string; type: AccountType; openingBalancePaise?: Paise }) => {
+      if (!executorRef.current) throw new Error('Database not ready.');
+      const trimmedName = input.name.trim();
+      if (trimmedName.length < 2) {
+        throw new Error('Account name must be at least 2 characters.');
+      }
+      const repos = createRepositories(executorRef.current);
+      const created = await repos.accounts.create({
+        id: makeId('acc'),
+        name: trimmedName,
+        type: input.type,
+        openingBalancePaise: input.openingBalancePaise ?? 0n,
+      });
+      await loadAll(executorRef.current);
+      return created;
+    },
+    [loadAll]
+  );
+
   const softDeletePerson = useCallback(
     async (personId: string) => {
       if (!executorRef.current) throw new Error('Database not ready.');
@@ -301,6 +353,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           idempotencyKey: `idem-${eventId}`,
           effectiveDate: input.startDate,
           paymentMethod: input.paymentMethod,
+          accountId: input.accountId,
           referenceNo: input.referenceNo,
           amountPaise: input.principalPaise,
         },
@@ -354,6 +407,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         allocations.push({
           id: makeId('alloc'),
           loanId: input.loanId,
+          accountId: input.accountId,
           component: 'FEE' as const,
           amountPaise: input.feePaise,
         });
@@ -362,6 +416,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         allocations.push({
           id: makeId('alloc'),
           loanId: input.loanId,
+          accountId: input.accountId,
           component: 'INTEREST' as const,
           amountPaise: input.interestPaise,
         });
@@ -370,6 +425,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         allocations.push({
           id: makeId('alloc'),
           loanId: input.loanId,
+          accountId: input.accountId,
           component: 'PRINCIPAL' as const,
           amountPaise: input.principalPaise,
         });
@@ -378,6 +434,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         allocations.push({
           id: makeId('alloc'),
           loanId: input.loanId,
+          accountId: input.accountId,
           component: 'UNALLOCATED_CREDIT' as const,
           amountPaise: input.unallocatedCreditPaise,
         });
@@ -409,6 +466,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       amountPaise: Paise;
       effectiveDate: LocalDate;
       paymentMethod: PaymentMethod;
+      accountId?: string;
       referenceNo?: string;
       note?: string;
     }) => {
@@ -442,6 +500,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           {
             id: makeId('alloc'),
             loanId: params.loanId,
+            accountId: params.accountId,
             component: 'PRINCIPAL',
             amountPaise: params.amountPaise,
           },
@@ -488,23 +547,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         effectiveFrom: params.effectiveFrom,
         ratePpm: params.ratePpm,
         ratePeriod: params.ratePeriod,
-        reason: params.reason,
-      });
-      await loadAll(executorRef.current);
-    },
-    [loadAll]
-  );
-
-  const reversePayment = useCallback(
-    async (params: { loanId: string; eventId: string; reason: string }) => {
-      if (!executorRef.current) throw new Error('Database not ready.');
-      const repos = createRepositories(executorRef.current);
-      const reversalId = makeId('rev');
-      await repos.ledger.reverseTransaction({
-        reversalId,
-        idempotencyKey: `idem-${reversalId}`,
-        reversesEventId: params.eventId,
-        effectiveDate: getTodayLocalDate(),
         reason: params.reason,
       });
       await loadAll(executorRef.current);
@@ -570,17 +612,18 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       error,
       isWebFallback,
       people,
+      accounts,
       lentSummaries,
       borrowedSummaries,
       kpis,
       getLoanSummary,
       addPerson,
+      addAccount,
       softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
       changeInterestRate,
-      reversePayment,
       refresh,
     }),
     [
@@ -588,17 +631,18 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       error,
       isWebFallback,
       people,
+      accounts,
       lentSummaries,
       borrowedSummaries,
       kpis,
       getLoanSummary,
       addPerson,
+      addAccount,
       softDeletePerson,
       addLoan,
       recordPayment,
       addPrincipalTopUp,
       changeInterestRate,
-      reversePayment,
       refresh,
     ]
   );

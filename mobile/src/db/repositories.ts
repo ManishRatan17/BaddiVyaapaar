@@ -651,6 +651,7 @@ export function createRepositories(db: SqlExecutor) {
                 {
                   id: `alloc-${d.eventId}-principal`,
                   loanId: input.id,
+                  accountId: d.accountId,
                   component: 'PRINCIPAL',
                   amountPaise: d.amountPaise,
                 },

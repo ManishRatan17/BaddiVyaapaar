@@ -22,9 +22,13 @@ import {
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import { assertNotFutureDate } from '@/src/domain/dates';
+import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
-import { isLargeAmount, validateInterestRate } from '@/src/domain/validations';
+import {
+  assertOnOrAfterDate,
+  isLargeAmount,
+  validateInterestRate,
+} from '@/src/domain/validations';
 import type {
   DayCountConvention,
   Direction,
@@ -92,7 +96,7 @@ export default function AddLoanScreen() {
   const scheme = useColorScheme();
   const palette = usePalette();
   const isDark = scheme === 'dark';
-  const { people, addLoan } = useLedger();
+  const { people, accounts, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showPrecisionTip, setShowPrecisionTip] = useState(true);
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
@@ -111,6 +115,8 @@ export default function AddLoanScreen() {
   const [amountRaw, setAmountRaw] = useState('');
   const [startDate, setStartDate] = useState(getTodayLocalDate());
   const [showDateEditor, setShowDateEditor] = useState(false);
+  const [maturityDate, setMaturityDate] = useState('');
+  const [showMaturityEditor, setShowMaturityEditor] = useState(false);
 
   const [rate, setRate] = useState('2');
   const [ratePeriod, setRatePeriod] = useState<RatePeriod>('MONTHLY');
@@ -118,6 +124,7 @@ export default function AddLoanScreen() {
   const [dayCountConvention, setDayCountConvention] =
     useState<DayCountConvention>('ACTUAL_365');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
+  const [accountId, setAccountId] = useState<string>('');
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -127,6 +134,12 @@ export default function AddLoanScreen() {
     () => people.find((p) => p.id === effectivePersonId),
     [people, effectivePersonId]
   );
+
+  const effectiveAccountId = useMemo(() => {
+    if (accountId && accounts.some((a) => a.id === accountId)) return accountId;
+    const matched = accounts.find((a) => a.type === paymentMethod);
+    return matched?.id ?? accounts[0]?.id ?? '';
+  }, [accountId, accounts, paymentMethod]);
 
   const parsedAmountPaise = useMemo(() => {
     try {
@@ -179,6 +192,14 @@ export default function AddLoanScreen() {
     }
     try {
       assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+      if (maturityDate.trim().length > 0) {
+        assertOnOrAfterDate(
+          maturityDate.trim(),
+          startDate,
+          'Maturity date',
+          'disbursement date'
+        );
+      }
     } catch (err) {
       showToast({
         tone: 'error',
@@ -194,6 +215,7 @@ export default function AddLoanScreen() {
   const commitLoan = async (ratePpm: bigint) => {
     try {
       setSaving(true);
+      const trimmedMaturity = maturityDate.trim() || undefined;
       const loan = await addLoan({
         personId: effectivePersonId,
         direction,
@@ -203,7 +225,9 @@ export default function AddLoanScreen() {
         ratePpm,
         ratePeriod,
         startDate,
+        maturityDate: trimmedMaturity,
         paymentMethod,
+        accountId: effectiveAccountId || undefined,
         referenceNo: referenceNo.trim() || undefined,
         notes: notes.trim() || undefined,
       });
@@ -256,6 +280,14 @@ export default function AddLoanScreen() {
         return;
       }
       assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+      if (maturityDate.trim().length > 0) {
+        assertOnOrAfterDate(
+          maturityDate.trim(),
+          startDate,
+          'Maturity date',
+          'disbursement date'
+        );
+      }
 
       const warnings: string[] = [];
       if (isLargeAmount(parsedAmountPaise)) {
@@ -586,7 +618,7 @@ export default function AddLoanScreen() {
               <View style={styles.gridRow}>
                 {(
                   [
-                    ['REDUCING_SIMPLE', 'Reducing Bal.'],
+                    ['REDUCING_SIMPLE', 'Reducing Simple'],
                     ['FLAT_SIMPLE', 'Flat Simple'],
                   ] as const
                 ).map(([val, label]) => {
@@ -616,6 +648,16 @@ export default function AddLoanScreen() {
                   );
                 })}
               </View>
+
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: palette.textMuted,
+                  marginTop: -2,
+                  marginBottom: 4,
+                }}>
+                Simple interest only — no compounding on unpaid interest.
+              </Text>
 
               <View style={styles.gridRow}>
                 {(
@@ -670,7 +712,11 @@ export default function AddLoanScreen() {
                   return (
                     <Pressable
                       key={mode.value}
-                      onPress={() => setPaymentMethod(mode.value)}
+                      onPress={() => {
+                        setPaymentMethod(mode.value);
+                        const match = accounts.find((a) => a.type === mode.value);
+                        if (match) setAccountId(match.id);
+                      }}
                       style={[
                         styles.modePill,
                         {
@@ -704,6 +750,53 @@ export default function AddLoanScreen() {
                 })}
               </View>
 
+              {/* Account Selector (synced with backend accounts schema) */}
+              {accounts.length > 0 ? (
+                <View style={{ gap: 6, marginTop: 2 }}>
+                  <Text style={[styles.sectionLabel, { color: palette.textSecondary, fontSize: 12 }]}>
+                    Account
+                  </Text>
+                  <View style={styles.paymentModeRow}>
+                    {accounts.map((acc) => {
+                      const active = effectiveAccountId === acc.id;
+                      const activeBorder = direction === 'LENT' ? '#10B981' : '#F59E0B';
+                      const activeFill =
+                        direction === 'LENT'
+                          ? isDark
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : '#E6F4F0'
+                          : isDark
+                            ? 'rgba(245, 158, 11, 0.14)'
+                            : '#FEF3E2';
+                      return (
+                        <Pressable
+                          key={acc.id}
+                          onPress={() => setAccountId(acc.id)}
+                          style={[
+                            styles.modePill,
+                            {
+                              backgroundColor: active ? activeFill : cardBg,
+                              borderColor: active ? activeBorder : borderColor,
+                            },
+                          ]}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.modePillText,
+                              {
+                                color: active ? palette.text : palette.textMuted,
+                                fontWeight: active ? '700' : '600',
+                              },
+                            ]}>
+                            {acc.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
               {/* Optional UTR / Reference */}
               <View style={[styles.utrBox, { backgroundColor: cardBg, borderColor }]}>
                 <SymbolView
@@ -718,6 +811,73 @@ export default function AddLoanScreen() {
                   placeholderTextColor={palette.textMuted}
                   style={[styles.utrInput, { color: palette.text }]}
                 />
+              </View>
+
+              {/* Optional Maturity Date */}
+              <View style={[styles.selectorCard, { backgroundColor: cardBg, borderColor }]}>
+                <Pressable
+                  onPress={() => setShowMaturityEditor((prev) => !prev)}
+                  style={styles.selectorRow}>
+                  <View style={styles.selectorText}>
+                    <Text style={[styles.selectorLabel, { color: palette.textMuted }]}>
+                      Maturity Date (Optional)
+                    </Text>
+                    <Text
+                      style={[
+                        styles.selectorValue,
+                        { color: maturityDate.trim() ? palette.text : palette.textMuted },
+                      ]}>
+                      {maturityDate.trim()
+                        ? formatDisplayDate(maturityDate.trim())
+                        : 'Not set'}
+                    </Text>
+                  </View>
+                  <SymbolView
+                    name={{
+                      ios: 'calendar.badge.clock',
+                      android: 'event',
+                      web: 'event',
+                    }}
+                    tintColor={palette.textSecondary}
+                    size={20}
+                  />
+                </Pressable>
+
+                {showMaturityEditor ? (
+                  <View style={[styles.dateDrawer, { borderTopColor: borderColor }]}>
+                    <TextInput
+                      value={maturityDate}
+                      onChangeText={setMaturityDate}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={palette.textMuted}
+                      style={[
+                        styles.inlineDateInput,
+                        {
+                          backgroundColor: subtleBg,
+                          borderColor,
+                          color: palette.text,
+                        },
+                      ]}
+                    />
+                    {maturityDate.trim() ? (
+                      <Pressable
+                        onPress={() => {
+                          setMaturityDate('');
+                          setShowMaturityEditor(false);
+                        }}
+                        style={[styles.todayChip, { backgroundColor: palette.surfaceSubtle }]}>
+                        <Text
+                          style={{
+                            color: palette.textSecondary,
+                            fontSize: 12,
+                            fontWeight: '700',
+                          }}>
+                          Clear
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
 
               {/* Optional Notes */}
