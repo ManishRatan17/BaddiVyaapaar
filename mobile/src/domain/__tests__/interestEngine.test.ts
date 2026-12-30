@@ -417,4 +417,92 @@ describe('interest engine — Section 11 critical test cases', () => {
     assert.equal(getReversalRemainingMs(recordedAt, t0 + 180_000), 0);
     assert.equal(canReverseEvent(undefined, t0), false);
   });
+
+  it('Roadmap v2 T01-T03 & T05: ₹10,000 @ 10%/mo non-compounding simple interest & interest-first waterfall', () => {
+    const terms: LoanTerms = {
+      id: 'roadmap-t01',
+      direction: 'LENT',
+      currency: 'INR',
+      agreedPrincipalPaise: rupeesToPaise('10000'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'THIRTY_DAY_MONTH',
+      includeStartDate: true,
+      ratePeriods: [
+        {
+          effectiveFrom: '2026-01-01',
+          ratePpm: percentToRatePpm('10'),
+          ratePeriod: 'MONTHLY',
+        },
+      ],
+    };
+
+    const disb: LedgerEvent = {
+      id: 'disb-t01',
+      type: 'DISBURSEMENT',
+      effectiveDate: '2026-01-01',
+      allocations: [
+        { loanId: 'roadmap-t01', component: 'PRINCIPAL', amountPaise: rupeesToPaise('10000') },
+      ],
+    };
+
+    // T01: 3 complete months unpaid (90 days on 30-day convention -> 2026-04-01)
+    // Non-compounding: ₹10,000 principal + ₹3,000 interest = ₹13,000 due (NOT compounding on ₹13,000)
+    const after3Months = computeLoanPosition(terms, [disb], '2026-04-01');
+    assert.equal(after3Months.principalOutstandingPaise, rupeesToPaise('10000'));
+    assert.equal(after3Months.interestAccruedPaise, rupeesToPaise('3000'));
+    assert.equal(after3Months.interestUnpaidPaise, rupeesToPaise('3000'));
+    assert.equal(after3Months.totalOutstandingPaise, rupeesToPaise('13000'));
+
+    // T02: Pay ₹1,500 against ₹3,000 unpaid interest -> principal stays ₹10,000, interest due ₹1,500
+    const split1500 = allocatePaymentWaterfall({
+      totalPaymentPaise: rupeesToPaise('1500'),
+      feesDuePaise: 0n,
+      interestDuePaise: after3Months.interestUnpaidPaise,
+      principalOutstandingPaise: after3Months.principalOutstandingPaise,
+    });
+    assert.equal(split1500.interestPaise, rupeesToPaise('1500'));
+    assert.equal(split1500.principalPaise, 0n);
+
+    const pay1500Event: LedgerEvent = {
+      id: 'pay-t02',
+      type: 'REPAYMENT',
+      effectiveDate: '2026-04-01',
+      allocations: [
+        { loanId: 'roadmap-t01', component: 'INTEREST', amountPaise: split1500.interestPaise },
+      ],
+    };
+    const afterPay1500 = computeLoanPosition(terms, [disb, pay1500Event], '2026-04-01');
+    assert.equal(afterPay1500.principalOutstandingPaise, rupeesToPaise('10000'));
+    assert.equal(afterPay1500.interestUnpaidPaise, rupeesToPaise('1500'));
+    assert.equal(afterPay1500.totalOutstandingPaise, rupeesToPaise('11500'));
+
+    // T03: Pay ₹4,000 against ₹3,000 unpaid interest -> ₹3,000 clears interest, ₹1,000 reduces principal to ₹9,000
+    const split4000 = allocatePaymentWaterfall({
+      totalPaymentPaise: rupeesToPaise('4000'),
+      feesDuePaise: 0n,
+      interestDuePaise: after3Months.interestUnpaidPaise,
+      principalOutstandingPaise: after3Months.principalOutstandingPaise,
+    });
+    assert.equal(split4000.interestPaise, rupeesToPaise('3000'));
+    assert.equal(split4000.principalPaise, rupeesToPaise('1000'));
+
+    const pay4000Event: LedgerEvent = {
+      id: 'pay-t03',
+      type: 'REPAYMENT',
+      effectiveDate: '2026-04-01',
+      allocations: [
+        { loanId: 'roadmap-t01', component: 'INTEREST', amountPaise: split4000.interestPaise },
+        { loanId: 'roadmap-t01', component: 'PRINCIPAL', amountPaise: split4000.principalPaise },
+      ],
+    };
+    const afterPay4000 = computeLoanPosition(terms, [disb, pay4000Event], '2026-04-01');
+    assert.equal(afterPay4000.principalOutstandingPaise, rupeesToPaise('9000'));
+    assert.equal(afterPay4000.interestUnpaidPaise, 0n);
+
+    // T05: 1 month later (30 days), simple interest accrues on remaining ₹9,000 (₹900), loan stays active
+    const month4 = computeLoanPosition(terms, [disb, pay4000Event], '2026-05-01');
+    assert.equal(month4.principalOutstandingPaise, rupeesToPaise('9000'));
+    assert.equal(month4.interestUnpaidPaise, rupeesToPaise('900'));
+    assert.equal(month4.totalOutstandingPaise, rupeesToPaise('9900'));
+  });
 });
