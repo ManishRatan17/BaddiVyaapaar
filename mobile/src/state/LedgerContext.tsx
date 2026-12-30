@@ -13,6 +13,7 @@ import {
   ApiError,
   createLedgerApiClient,
   type LedgerApiClient,
+  type ServerAccountReconciliationResponse,
 } from '@/src/api/ledgerApiClient';
 import {
   getCacheMetadata,
@@ -135,6 +136,7 @@ interface LedgerContextValue {
   syncError: string | null;
   legacyPendingCount: number;
   serverReportTotals: AuthoritativeReportTotals | null;
+  accountReconciliation: ServerAccountReconciliationResponse | null;
   people: PersonRecord[];
   accounts: AccountRecord[];
   lentSummaries: LoanSummary[];
@@ -223,6 +225,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [summaries, setSummaries] = useState<LoanSummary[]>([]);
   const [serverReportTotals, setServerReportTotals] =
     useState<AuthoritativeReportTotals | null>(null);
+  const [accountReconciliation, setAccountReconciliation] =
+    useState<ServerAccountReconciliationResponse | null>(null);
 
   const isOnline = connectionStatus === 'online' && isApiConfigured;
   const isStale = useMemo(
@@ -326,6 +330,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
               totalDuePaise: BigInt(snapshot.reports.totals.BORROWED.totalDuePaise),
             },
           });
+        }
+        try {
+          const recon = await apiClient.fetchAccountReconciliation();
+          setAccountReconciliation(recon);
+        } catch {
+          // Keep previous reconciliation snapshot if endpoint unavailable.
         }
         setConnectionStatus('online');
         setSyncError(null);
@@ -778,6 +788,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       syncError,
       legacyPendingCount,
       serverReportTotals,
+      accountReconciliation,
       people,
       accounts,
       lentSummaries,
@@ -807,6 +818,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       syncError,
       legacyPendingCount,
       serverReportTotals,
+      accountReconciliation,
       people,
       accounts,
       lentSummaries,

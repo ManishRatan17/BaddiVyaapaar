@@ -136,6 +136,24 @@ export default function ReportsScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
       <CloudStatusBanner />
+      <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+        <View style={{ flex: 1 }}>
+          <Button
+            label="Accounts & Balances"
+            variant="outline"
+            compact
+            onPress={() => router.push('/accounts')}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            label="Transaction Log"
+            variant="outline"
+            compact
+            onPress={() => router.push('/transactions')}
+          />
+        </View>
+      </View>
       <Text style={[styles.eyebrow, { color: palette.textMuted }]}>
         ANALYTICS & EXPORTS · AS OF {kpis.asOfDate}
       </Text>

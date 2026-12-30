@@ -3,6 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
 import {
+  clearReadCacheAtomically,
+  ensureCacheOwner,
   getCacheMetadata,
   isCacheStale,
   replaceReadCacheAtomically,
@@ -320,5 +322,64 @@ describe('B10 & B12: Read-only SQLite cache & retired offline outbox', () => {
     const preserved = await inspectLegacyOutbox(repos.outbox);
     assert.equal(preserved.length, 1);
     assert.equal(preserved[0].id, 'legacy-outbox-1');
+
+    // B16: Switching owners clears cached financial records atomically while preserving legacy outbox.
+    const firstBind = await ensureCacheOwner(executor, 'user-a');
+    assert.equal(firstBind.clearedPrevious, false);
+    assert.equal((await repos.people.list()).length, 2);
+
+    const sameBind = await ensureCacheOwner(executor, 'user-a');
+    assert.equal(sameBind.clearedPrevious, false);
+
+    const switchBind = await ensureCacheOwner(executor, 'user-b');
+    assert.equal(switchBind.clearedPrevious, true);
+    assert.equal((await repos.people.list()).length, 0);
+    assert.equal(await repos.outbox.countLegacyPending(), 1);
+
+    await clearReadCacheAtomically(executor);
+    assert.equal((await getCacheMetadata(executor)).lastSyncedAtUtc, null);
+    assert.equal(await repos.outbox.countLegacyPending(), 1);
+  });
+
+  it('fetches account reconciliation from /api/v1/reports/accounts', async () => {
+    const client = createLedgerApiClient({
+      baseUrl: 'https://api.example.com',
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            accounts: [
+              {
+                accountId: 'acc-upi',
+                name: 'UPI',
+                accountType: 'UPI',
+                openingPaise: '0',
+                receivedPaise: '150000',
+                paidPaise: '50000',
+                interestReceivedPaise: '10000',
+                interestPaidPaise: '0',
+                currentBalancePaise: '100000',
+                differencePaise: '0',
+                entries: '2',
+              },
+            ],
+            totals: {
+              openingPaise: '0',
+              receivedPaise: '150000',
+              paidPaise: '50000',
+              currentBalancePaise: '100000',
+              interestReceivedPaise: '10000',
+              interestPaidPaise: '0',
+            },
+            unassigned: null,
+            invalidTransactions: '0',
+            reconciled: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch,
+    });
+
+    const recon = await client.fetchAccountReconciliation();
+    assert.equal(recon.reconciled, true);
+    assert.equal(recon.accounts[0].currentBalancePaise, '100000');
   });
 });

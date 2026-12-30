@@ -109,6 +109,35 @@ export interface ServerTransaction {
   allocations: ServerAllocation[];
 }
 
+export interface ServerAccountReconciliationRow {
+  accountId: string;
+  name: string;
+  accountType: AccountType;
+  openingPaise: string;
+  receivedPaise: string;
+  paidPaise: string;
+  interestReceivedPaise: string;
+  interestPaidPaise: string;
+  currentBalancePaise: string;
+  differencePaise: string;
+  entries: string;
+}
+
+export interface ServerAccountReconciliationResponse {
+  accounts: ServerAccountReconciliationRow[];
+  totals: {
+    openingPaise: string;
+    receivedPaise: string;
+    paidPaise: string;
+    currentBalancePaise: string;
+    interestReceivedPaise: string;
+    interestPaidPaise: string;
+  };
+  unassigned: unknown | null;
+  invalidTransactions: string;
+  reconciled: boolean;
+}
+
 export interface ServerReportBucket {
   principalPaise: string;
   interestPaise: string;
@@ -340,6 +369,10 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       } catch {
         return false;
       }
+    },
+
+    async fetchAccountReconciliation(): Promise<ServerAccountReconciliationResponse> {
+      return request<ServerAccountReconciliationResponse>('/api/v1/reports/accounts');
     },
 
     async fetchReports(asOf?: LocalDate): Promise<ServerReportResponse> {

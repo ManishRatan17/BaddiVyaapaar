@@ -61,6 +61,7 @@ function RootLayoutNav() {
             />
             <Stack.Screen name="loan/[id]" options={{ title: 'Loan Detail' }} />
             <Stack.Screen name="transactions" options={{ title: 'Transaction Log' }} />
+            <Stack.Screen name="accounts" options={{ title: 'Accounts & Balances' }} />
           </Stack>
         </ThemeProvider>
       </ToastProvider>

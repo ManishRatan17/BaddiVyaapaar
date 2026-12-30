@@ -2,7 +2,71 @@ import type { CloudSnapshot } from '../api/ledgerApiClient.ts';
 import type { SqlExecutor } from './types.ts';
 
 export const CLOUD_SNAPSHOT_CHECKPOINT_KEY = 'cloud_snapshot';
+export const CACHE_OWNER_CHECKPOINT_KEY = 'cache_owner';
 export const DEFAULT_CACHE_STALE_MS = 5 * 60 * 1000;
+
+/**
+ * Atomically clear all cached read-model records (used on logout or account switch).
+ * Legacy `sync_outbox` rows are preserved untouched and never silently deleted.
+ */
+export async function clearReadCacheAtomically(db: SqlExecutor): Promise<void> {
+  const now = new Date().toISOString();
+  await db.withTransaction(async (tx) => {
+    await tx.run('DELETE FROM transaction_allocations;');
+    await tx.run('DELETE FROM transactions WHERE reverses_event_id IS NOT NULL;');
+    await tx.run('DELETE FROM transactions;');
+    await tx.run('DELETE FROM loan_rate_periods;');
+    await tx.run('DELETE FROM loans;');
+    await tx.run('DELETE FROM accounts;');
+    await tx.run('DELETE FROM people;');
+    await tx.run(
+      'DELETE FROM sync_checkpoints WHERE device_id IN (?, ?);',
+      [CLOUD_SNAPSHOT_CHECKPOINT_KEY, CACHE_OWNER_CHECKPOINT_KEY]
+    );
+    await tx.run(
+      `INSERT INTO sync_checkpoints (device_id, last_pulled_at_utc, last_server_cursor, updated_at_utc)
+       VALUES (?, NULL, 0, ?);`,
+      [CLOUD_SNAPSHOT_CHECKPOINT_KEY, now]
+    );
+  });
+}
+
+/**
+ * Bind the SQLite read cache to a specific signed-in owner ID.
+ * If a different owner previously used this device, clears the previous user's cached
+ * financial records atomically so cross-account data can never leak.
+ */
+export async function ensureCacheOwner(
+  db: SqlExecutor,
+  ownerId: string
+): Promise<{ clearedPrevious: boolean }> {
+  const normalized = ownerId.trim();
+  if (!normalized) throw new Error('Owner ID is required to bind cache.');
+
+  const existing = await db.get<{ last_pulled_at_utc: string | null }>(
+    'SELECT last_pulled_at_utc FROM sync_checkpoints WHERE device_id = ?;',
+    [CACHE_OWNER_CHECKPOINT_KEY]
+  );
+  const previousOwner = existing?.last_pulled_at_utc ?? null;
+
+  let clearedPrevious = false;
+  if (previousOwner && previousOwner !== normalized) {
+    await clearReadCacheAtomically(db);
+    clearedPrevious = true;
+  }
+
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO sync_checkpoints (device_id, last_pulled_at_utc, last_server_cursor, updated_at_utc)
+     VALUES (?, ?, 0, ?)
+     ON CONFLICT(device_id) DO UPDATE SET
+       last_pulled_at_utc = excluded.last_pulled_at_utc,
+       updated_at_utc = excluded.updated_at_utc;`,
+    [CACHE_OWNER_CHECKPOINT_KEY, normalized, now]
+  );
+
+  return { clearedPrevious };
+}
 
 export interface CacheMetadata {
   lastSyncedAtUtc: string | null;
@@ -57,6 +121,7 @@ export async function replaceReadCacheAtomically(
   await db.withTransaction(async (tx) => {
     // Delete cached read-model rows in strict FK-safe child-to-parent order.
     await tx.run('DELETE FROM transaction_allocations;');
+    await tx.run('DELETE FROM transactions WHERE reverses_event_id IS NOT NULL;');
     await tx.run('DELETE FROM transactions;');
     await tx.run('DELETE FROM loan_rate_periods;');
     await tx.run('DELETE FROM loans;');
