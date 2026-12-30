@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { exerciseApi } from './ledger.integration.ts';
 import { reliability } from './reliability.integration.ts';
+import { testAuth } from './auth.integration.ts';
 
 const sql = (file: string) => readFileSync(new URL('../db/' + file, import.meta.url), 'utf8');
 const connectionString = process.env.DATABASE_URL;
@@ -45,9 +46,13 @@ for (const mode of ['fresh', 'upgrade']) {
             GRANT UPDATE(version) ON people,accounts TO ${name};
             GRANT UPDATE(version,status,updated_at_utc) ON loans TO ${name};
           `);
+          await db.query(sql('migrations/006_auth.sql'));
+          await db.query(sql('migrations/006_auth.sql'));
+          await db.query(sql('runtime.sql').replaceAll('ledger_runtime',name));
           url.searchParams.set('options', '-c role=' + name);
           await exerciseApi(url.href);
           await reliability(url.href, db);
+          await testAuth(url.href);
         } finally {
           await db.end();
         }

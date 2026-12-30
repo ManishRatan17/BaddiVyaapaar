@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { developmentIdentity } from '../devIdentity.ts';
+import { developmentIdentity } from './devIdentity.ts';
 
 test('test credentials require explicit opt-in, development and unique secrets', () => {
   const token = 'a'.repeat(40);

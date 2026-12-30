@@ -10,12 +10,13 @@ import { reconcile } from './services/reconciliation.ts';
 export function registerLedger(
   app: FastifyInstance,
   pool: Pool | undefined,
-  authenticate: (header?: string) => string | null,
+  authenticate: (header?: string) => string | null | Promise<{ owner: string; sid: string } | null>,
 ) {
   type Work = (client: PoolClient, owner: string, today: string) => Promise<unknown>;
   async function run(req: FastifyRequest, work: Work) {
-    const owner = authenticate(req.headers.authorization);
-    if (!owner) throw new LedgerError('UNAUTHORIZED', 401);
+    const identity = await authenticate(req.headers.authorization);
+    if (!identity) throw new LedgerError('UNAUTHORIZED', 401);
+    const owner = typeof identity === 'string' ? identity : identity.owner;
     if (!pool) throw new LedgerError('DATABASE_UNAVAILABLE', 503);
     const db = await pool.connect();
     let discard = false;
@@ -39,6 +40,14 @@ export function registerLedger(
         [owner],
       );
       if (!user.rowCount) throw new LedgerError('UNAUTHORIZED', 401);
+      if (typeof identity !== 'string') {
+        const active = await db.query(
+          `SELECT 1 FROM auth_sessions WHERE id=$1 AND owner_id=$2
+          AND revoked_at IS NULL AND expires_at>now()`,
+          [identity.sid, owner],
+        );
+        if (!active.rowCount) throw new LedgerError('UNAUTHORIZED', 401);
+      }
       const result = await work(db, owner, user.rows[0].today);
       committing = true;
       await db.query('COMMIT');
@@ -75,11 +84,9 @@ export function registerLedger(
           failure = new LedgerError('DATABASE_UNAVAILABLE', 503);
         }
         if (failure.status === 503) reply.header('Retry-After', '2');
-        reply
-          .code(failure.status)
-          .send({
-            error: { code: failure.message, requestId: req.id, retryable: failure.status === 503 },
-          });
+        reply.code(failure.status).send({
+          error: { code: failure.message, requestId: req.id, retryable: failure.status === 503 },
+        });
       });
       api.addHook('onRequest', async (_req, reply) => {
         reply.header('Cache-Control', 'no-store');
@@ -87,8 +94,10 @@ export function registerLedger(
       api.get('/changes', (req) => run(req, (db, owner, today) => changes(db, owner, req.query, today)));
       api.get('/freshness', (req) => run(req, (db, owner, today) => freshness(db, owner, today)));
       api.get('/reports/accounts', (req) =>
-        run(req, (db, owner) => {
-          z.object({}).strict().parse(req.query);
+        run(req, async (db, owner, today) => {
+          const { snapshot } = z.object({ snapshot: id.optional() }).strict().parse(req.query);
+          if (snapshot && snapshot !== (await freshness(db, owner, today)).snapshot)
+            throw new LedgerError('SNAPSHOT_CHANGED');
           return reconcile(db, owner);
         }),
       );

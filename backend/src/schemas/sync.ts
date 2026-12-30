@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
 export const syncOperationSchema = z.object({
   outboxId: z.string().min(1),

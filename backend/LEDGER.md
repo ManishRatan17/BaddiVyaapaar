@@ -4,51 +4,61 @@ Use Node 24 and PostgreSQL 16. Run commands from backend. Development startup
 uses `npm run dev`. Production uses `npm run build` and `npm start` with
 environment variables supplied by the host. Startup never migrates the database.
 
-## Database setup
+## Local setup and deployment
 
-For a new empty database, apply `src/db/schema.sql` then
-`src/db/migrations/005_change_feed.sql` with a migration owner.
-For a populated v1 database, back up first, check for missing account references,
-duplicate rate dates and broken reversal links, then apply migrations 002, 003,
-004 and 005 in order. Existing v2 databases need 003 through 005. Migration 002 now
-guards the one-time backfill. Check any stored migration checksums before use.
+Install with npm ci. Provision a separate PostgreSQL login without table
+ownership, superuser or BYPASSRLS. DATABASE_URL uses that restricted login.
+Use a different database owner as MIGRATION_DATABASE_URL only during migrations
+and local backup. Both URLs must refer to the same server and database.
+Generate JWT_SECRET once per environment using 32 random bytes encoded as 64
+lowercase hex digits. Keep it stable across replicas. Never put secrets in an
+Expo public variable or in source control.
 
-Use a separate application login without table ownership, superuser or BYPASSRLS.
-Grant schema usage and the permissions below, replacing ledger_app with that login.
+1. Back up before upgrading. For an existing v1 database, resolve duplicate
+   rates, broken references and missing accounts before applying 002. Existing
+   v2 installations need 003 and 004. Check previously applied checksums because
+   migration 002 now guards its backfill.
+2. Run npm run migrate with both URLs in the environment. Run from the source
+   checkout. This bootstraps a new database or adopts a schema through 004,
+   adds 005 and 006 and applies the grants in src/db/runtime.sql. It uses a
+   transaction, advisory lock and recorded checksums. Duplicate canonical emails
+   must be reviewed manually. Never merge or delete users automatically.
+3. Remove the migration credential from the service environment. Build and
+   start with npm run build and npm start. Use a TLS proxy before exposing
+   the service. HOST defaults to all interfaces. Restrict direct access to the
+   internal port. Development HTTP is for local test accounts only.
+4. Monitor GET /health for liveness, /health/db for connectivity, request
+   latency and 5xx rates in structured logs, failed logins, disk usage and
+   pool saturation. Keep credentials, personal data and request bodies out
+   of logs. Configure a trusted ingress rate limit before multi-instance use.
+5. If validation fails, stop writes, preserve the current database and restore
+   the verified backup to a separate target. Compare counts, allocations,
+   active balances and changes before switching. Reconcile post-backup writes.
+   Never roll back by deleting ledger entries or reusing payment IDs.
 
-```sql
-GRANT USAGE ON SCHEMA public TO ledger_app;
-GRANT SELECT (id,deleted_at_utc) ON users TO ledger_app;
-GRANT SELECT ON v_active_transactions,v_account_balances,ledger_changes TO ledger_app;
-GRANT SELECT,INSERT ON people,accounts,loans,loan_rate_periods,transactions,
-  transaction_allocations,audit_events TO ledger_app;
-GRANT UPDATE(version) ON people,accounts TO ledger_app;
-GRANT UPDATE(version,status,updated_at_utc) ON loans TO ledger_app;
-```
+For local Docker baddi-postgres, npm run backup:local requires the local admin
+URL in MIGRATION_DATABASE_URL. It writes an unencrypted, Git-ignored custom
+dump under .local, restores into a disposable database and compares totals.
+Protect this directory and do not publish its contents. Before hosting, schedule
+encrypted off-host backups with retention and test point-in-time recovery.
+No remote services or scheduled jobs are created by startup.
 
-Set DATABASE_URL to this login. The existing development bearer token
-SYNC_API_TOKEN maps to one DEFAULT_OWNER_ID (default owner-local-1). Provision
-that user in users with a unique email before using the API. Never expose
-this single-owner development credential as a public authentication service.
-The owner is set locally for each transaction. The old in-memory sync routes
-are disconnected. Mobile clients must switch to the online endpoints.
+## Authentication
 
-### Development identities
-
-Provision two distinct local test users. Set NODE_ENV=development and
-ENABLE_DEV_IDENTITIES=true in the backend environment. DEV_IDENTITIES is a JSON
-array of objects with ownerId and token. Generate a separate random token per
-user with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
-Use only URL-safe letters, digits, underscores and hyphens (32–256 characters).
-Keep tokens out of source control. Send each token as a standard bearer token.
-No owner header is trusted. The default SYNC_API_TOKEN is disabled in this mode.
-The server refuses to start with this flag outside development.
-Unset both development variables and restart to disable. Remove the developmentIdentity
-factory and its server wiring when replacing authentication.
+POST /api/v1/auth/register and /login (under the same prefix) accept email and
+password (12?256 characters). Registration returns 201, login 200. Both return
+user with id and email, accessToken, refreshToken and expiresAtUtc. Access JWTs
+last 15 minutes. Sessions expire after 30 days. POST /api/v1/auth/refresh
+accepts refreshToken and replaces both tokens. Serialize refresh requests per
+session. Replaying a consumed token revokes that session. POST /api/v1/auth/logout
+accepts refreshToken and returns 204. Login again if a rotation response is lost.
+The app checks its stored account on startup and names its cache by user ID.
+Old development identities and unassigned offline records are never linked to a
+new registration. The runtime accepts no static test tokens.
 
 ## Requests under /api/v1
 
-Send Authorization Bearer and JSON. Every POST needs an Idempotency-Key,
+Send Authorization Bearer and JSON. Every ledger POST needs an Idempotency-Key,
 unique per owner across routes. Retain the key and body across retries.
 Success returns 201 with the persisted receipt. Reusing a key with different
 content returns 409. A failed commit settles nothing. Errors include
@@ -142,7 +152,7 @@ then subtract interest already paid. Reject excess payments. Historical day-coun
 settings remain separate. Unsupported historical allocations such as fees or
 unallocated credit, or a missing initial rate, fail explicitly for review.
 
-For disposable tests, use a local admin DATABASE_URL without query parameters
+For disposable tests only, use a separate local admin DATABASE_URL without query parameters
 and a checkout with the historical v1 Git object. These tests create and remove
 isolated databases and restricted roles. Never use admin credentials for the API.
 

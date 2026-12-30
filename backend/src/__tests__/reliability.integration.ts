@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import Fastify from 'fastify';
 import pg from 'pg';
 import { registerLedger } from '../ledgerApi.ts';
-import { developmentIdentity } from '../devIdentity.ts';
+import { developmentIdentity } from './devIdentity.ts';
 import { databaseConfig } from '../db/pool.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 

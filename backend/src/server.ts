@@ -2,28 +2,15 @@ import Fastify from 'fastify';
 
 import { createDatabasePool, registerDatabaseHealth } from './db/pool.ts';
 import { registerLedger } from './ledgerApi.ts';
-import { developmentIdentity } from './devIdentity.ts';
+import { registerAuth, signingKey } from './auth.ts';
 
 const PORT = Number(process.env.PORT ?? 4000);
-const SYNC_API_TOKEN = process.env.SYNC_API_TOKEN;
-const DEFAULT_OWNER_ID = process.env.DEFAULT_OWNER_ID ?? 'owner-local-1';
-
-const app = Fastify({ logger: true });
+const app = Fastify({ logger: { redact: ['req.headers.authorization', 'req.body', 'res.body'] } });
 const pool = createDatabasePool(app);
+if (!pool) throw new Error('DATABASE_URL required');
 registerDatabaseHealth(app, pool);
-const devIdentity = developmentIdentity(process.env);
-if (devIdentity) app.log.warn('Development test identities enabled');
-registerLedger(app, pool, devIdentity ?? requireAuth);
-
-function requireAuth(authHeader?: string): string | null {
-  if (!SYNC_API_TOKEN) {
-    // Reject sync calls if server secret isn't configured.
-    return null;
-  }
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice('Bearer '.length).trim();
-  return token === SYNC_API_TOKEN ? DEFAULT_OWNER_ID : null;
-}
+const authenticate = registerAuth(app, pool, signingKey(process.env.JWT_SECRET));
+registerLedger(app, pool, authenticate);
 
 app.get('/health', async () => ({
   ok: true,
@@ -40,7 +27,18 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   });
 }
 
-app.listen({ port: PORT, host: '0.0.0.0' }).catch((err) => {
+async function start() {
+  const role = (
+    await pool!.query(`SELECT rolsuper,rolbypassrls,
+    pg_has_role(current_user,(SELECT relowner FROM pg_class WHERE oid='public.loans'::regclass),'USAGE') AS owns
+    FROM pg_roles WHERE rolname=current_user`)
+  ).rows[0];
+  if (role.rolsuper || role.rolbypassrls || role.owns)
+    throw new Error('Use a restricted application role');
+  await pool!.query('SELECT id FROM auth_sessions LIMIT 0');
+  await app.listen({ port: PORT, host: process.env.HOST ?? '0.0.0.0' });
+}
+start().catch((err) => {
   app.log.error(err);
   process.exit(1);
 });
