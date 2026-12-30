@@ -11,6 +11,7 @@ import {
 
 import { useColorScheme } from '@/components/useColorScheme';
 import {
+  CloudStatusBanner,
   DashedEmptyCard,
   OfflineRetryBanner,
   usePalette,
@@ -244,6 +245,7 @@ export default function HomeDashboardScreen() {
           </Pressable>
         </View>
 
+        <CloudStatusBanner />
         {error ? (
           <OfflineRetryBanner
             title="Offline / Local Notice"

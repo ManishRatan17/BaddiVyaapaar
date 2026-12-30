@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import {
   Badge,
   Card,
+  CloudStatusBanner,
   SearchZeroMatchCard,
   SegmentedControl,
   usePalette,
@@ -55,6 +56,7 @@ export default function TransactionsScreen() {
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner />
       <TextInput
         value={search}
         onChangeText={setSearch}

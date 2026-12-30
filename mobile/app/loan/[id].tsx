@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  CloudStatusBanner,
   ConfirmDialogModal,
   Field,
   InlineBanner,
@@ -81,6 +82,7 @@ export default function LoanDetailScreen() {
   const { showToast } = useToast();
   const {
     accounts,
+    isOnline,
     getLoanSummary,
     recordPayment,
     addPrincipalTopUp,
@@ -427,6 +429,7 @@ export default function LoanDetailScreen() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
       {/* Hero Summary Card */}
+      <CloudStatusBanner />
       <Card style={styles.heroCard}>
         <View style={styles.heroHeader}>
           <View style={[styles.avatar, { backgroundColor: accentBg }]}>
@@ -751,10 +754,16 @@ export default function LoanDetailScreen() {
             />
           ) : null}
           <Button
-            label={saving ? 'Posting...' : 'Post Payment'}
+            label={
+              saving
+                ? 'Posting...'
+                : !isOnline
+                  ? 'Offline — Connect to Post'
+                  : 'Post Payment'
+            }
             variant={isLent ? 'lent' : 'borrowed'}
             onPress={handlePostPayment}
-            disabled={saving}
+            disabled={saving || !isOnline}
           />
         </Card>
       ) : null}
@@ -826,9 +835,15 @@ export default function LoanDetailScreen() {
             placeholder="Top-up reason"
           />
           <Button
-            label={saving ? 'Saving...' : '+ Add Principal'}
+            label={
+              saving
+                ? 'Saving...'
+                : !isOnline
+                  ? 'Offline — Read-Only'
+                  : '+ Add Principal'
+            }
             onPress={handleTopUpPrincipal}
-            disabled={saving}
+            disabled={saving || !isOnline}
           />
         </Card>
       ) : null}
@@ -876,10 +891,16 @@ export default function LoanDetailScreen() {
             placeholder="Agreed rate revision"
           />
           <Button
-            label={saving ? 'Applying...' : 'Apply Rate From Date'}
+            label={
+              saving
+                ? 'Applying...'
+                : !isOnline
+                  ? 'Offline — Read-Only'
+                  : 'Apply Rate From Date'
+            }
             variant="outline"
             onPress={handleChangeRate}
-            disabled={saving}
+            disabled={saving || !isOnline}
           />
 
           <View style={[styles.divider, { backgroundColor: palette.border }]} />

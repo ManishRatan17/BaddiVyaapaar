@@ -153,24 +153,26 @@ export interface SyncOutboxRecord {
 }
 
 export function createRepositories(db: SqlExecutor) {
+  /**
+   * RETIRED (Cloud-First R1):
+   * New offline queued writes are permanently disabled. Existing legacy rows in
+   * `sync_outbox` are preserved untouched for inspection and never silently deleted.
+   */
   const enqueueOutbox = async (
-    tx: SqlExecutor,
-    params: { entityType: string; entityId: string; payload: unknown; createdAtUtc: string }
+    _tx: SqlExecutor,
+    _params: { entityType: string; entityId: string; payload: unknown; createdAtUtc: string }
   ) => {
-    await tx.run(
-      `INSERT INTO sync_outbox (id, entity_type, entity_id, payload_json, status, attempts, created_at_utc)
-       VALUES (?, ?, ?, ?, 'PENDING', 0, ?);`,
-      [
-        `outbox-${params.entityType}-${params.entityId}`,
-        params.entityType,
-        params.entityId,
-        JSON.stringify(params.payload),
-        params.createdAtUtc,
-      ]
-    );
+    return;
   };
 
   const outbox = {
+    async countLegacyPending(): Promise<number> {
+      const row = await db.get<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM sync_outbox WHERE status IN ('PENDING', 'FAILED');"
+      );
+      return Number(row?.cnt ?? 0);
+    },
+
     async listPending(limit = 50): Promise<SyncOutboxRecord[]> {
       const rows = await db.all<{
         id: string;

@@ -2,7 +2,14 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Button, Card, EmptyState, GhostPillNotice, usePalette } from '@/components/ui';
+import {
+  Button,
+  Card,
+  CloudStatusBanner,
+  EmptyState,
+  GhostPillNotice,
+  usePalette,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { useLedger } from '@/src/state/LedgerContext';
@@ -24,6 +31,7 @@ export default function PeopleScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner />
       <View style={styles.topRow}>
         <TextInput
           value={search}

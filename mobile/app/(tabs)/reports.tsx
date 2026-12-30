@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  CloudStatusBanner,
   ExportErrorCard,
   SectionHeader,
   SegmentedControl,
@@ -134,6 +135,7 @@ export default function ReportsScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner />
       <Text style={[styles.eyebrow, { color: palette.textMuted }]}>
         ANALYTICS & EXPORTS · AS OF {kpis.asOfDate}
       </Text>

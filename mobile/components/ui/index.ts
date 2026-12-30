@@ -21,6 +21,7 @@ export {
 export { Badge, type BadgeTone } from './Badge';
 export { Button, type ButtonVariant } from './Button';
 export { Card } from './Card';
+export { CloudStatusBanner } from './CloudStatusBanner';
 export { EmptyState } from './EmptyState';
 export { Field } from './Field';
 export { SectionHeader } from './SectionHeader';

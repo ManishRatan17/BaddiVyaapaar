@@ -1,4 +1,4 @@
-import type { SyncOutboxRecord } from '../db/repositories';
+import type { SyncOutboxRecord } from '../db/repositories.ts';
 
 export interface SyncPushResult {
   attempted: number;
@@ -6,6 +6,8 @@ export interface SyncPushResult {
   duplicates: number;
   conflicts: number;
   failed: number;
+  retired: true;
+  legacyPendingCount: number;
 }
 
 export interface OutboxSyncAdapter {
@@ -15,9 +17,19 @@ export interface OutboxSyncAdapter {
 }
 
 /**
- * Push pending local `sync_outbox` items to the backend `/sync/push` endpoint.
- * Offline-safe: if the network fails, items remain PENDING/FAILED for the next retry,
- * and server-side idempotency guarantees no duplicate transactions are ever created.
+ * Inspect legacy queued outbox items without modifying or deleting them.
+ */
+export async function inspectLegacyOutbox(
+  outbox: Pick<OutboxSyncAdapter, 'listPending'>,
+  limit = 100
+): Promise<SyncOutboxRecord[]> {
+  return outbox.listPending(limit);
+}
+
+/**
+ * @deprecated RETIRED in Cloud-First R1.
+ * All financial writes now go directly through the online `/api/v1/*` API client.
+ * This stub never sends requests and never deletes or modifies legacy `sync_outbox` rows.
  */
 export async function pushPendingOutbox(params: {
   baseUrl: string;
@@ -26,70 +38,14 @@ export async function pushPendingOutbox(params: {
   fetchImpl?: typeof fetch;
   batchSize?: number;
 }): Promise<SyncPushResult> {
-  const fetchFn = params.fetchImpl ?? fetch;
   const pending = await params.outbox.listPending(params.batchSize ?? 50);
-
-  if (pending.length === 0) {
-    return { attempted: 0, accepted: 0, duplicates: 0, conflicts: 0, failed: 0 };
-  }
-
-  const operations = pending.map((item) => ({
-    outboxId: item.id,
-    entityType: item.entityType,
-    entityId: item.entityId,
-    createdAtUtc: item.createdAtUtc,
-    payload: JSON.parse(item.payloadJson),
-  }));
-
-  try {
-    const response = await fetchFn(`${params.baseUrl.replace(/\/$/, '')}/sync/push`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${params.authToken}`,
-      },
-      body: JSON.stringify({ operations }),
-    });
-
-    if (!response.ok) {
-      await params.outbox.markFailed(pending.map((p) => p.id));
-      return {
-        attempted: pending.length,
-        accepted: 0,
-        duplicates: 0,
-        conflicts: 0,
-        failed: pending.length,
-      };
-    }
-
-    const body = (await response.json()) as {
-      acceptedIds: string[];
-      duplicateIds: string[];
-      conflictIds?: string[];
-      failedIds: string[];
-    };
-
-    const conflictIds = body.conflictIds ?? [];
-    const settledIds = [...body.acceptedIds, ...body.duplicateIds];
-    if (settledIds.length > 0) await params.outbox.markSent(settledIds);
-    const retryOrReviewIds = [...body.failedIds, ...conflictIds];
-    if (retryOrReviewIds.length > 0) await params.outbox.markFailed(retryOrReviewIds);
-
-    return {
-      attempted: pending.length,
-      accepted: body.acceptedIds.length,
-      duplicates: body.duplicateIds.length,
-      conflicts: conflictIds.length,
-      failed: body.failedIds.length,
-    };
-  } catch {
-    await params.outbox.markFailed(pending.map((p) => p.id));
-    return {
-      attempted: pending.length,
-      accepted: 0,
-      duplicates: 0,
-      conflicts: 0,
-      failed: pending.length,
-    };
-  }
+  return {
+    attempted: 0,
+    accepted: 0,
+    duplicates: 0,
+    conflicts: 0,
+    failed: 0,
+    retired: true,
+    legacyPendingCount: pending.length,
+  };
 }

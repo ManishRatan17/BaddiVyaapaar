@@ -96,7 +96,7 @@ export default function AddLoanScreen() {
   const scheme = useColorScheme();
   const palette = usePalette();
   const isDark = scheme === 'dark';
-  const { people, accounts, addLoan } = useLedger();
+  const { people, accounts, isOnline, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showPrecisionTip, setShowPrecisionTip] = useState(true);
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
@@ -914,17 +914,28 @@ export default function AddLoanScreen() {
               </Pressable>
 
               <Pressable
-                disabled={saving}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  !isOnline
+                    ? 'Save disabled while offline'
+                    : `Save loan of ${formatINR(parsedAmountPaise)}`
+                }
+                accessibilityState={{ disabled: saving || !isOnline }}
+                disabled={saving || !isOnline}
                 onPress={handleSave}
                 style={({ pressed }) => [
                   styles.saveBtn,
                   {
                     backgroundColor: saveCtaBg,
-                    opacity: saving ? 0.6 : pressed ? 0.86 : 1,
+                    opacity: saving || !isOnline ? 0.55 : pressed ? 0.86 : 1,
                   },
                 ]}>
                 <Text style={[styles.saveBtnText, { color: saveCtaFg }]}>
-                  {saving ? 'Saving...' : `Save ${formatINR(parsedAmountPaise)}`}
+                  {saving
+                    ? 'Saving...'
+                    : !isOnline
+                      ? 'Offline — Read-Only'
+                      : `Save ${formatINR(parsedAmountPaise)}`}
                 </Text>
               </Pressable>
             </View>

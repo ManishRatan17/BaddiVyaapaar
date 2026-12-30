@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet } from 'react-native';
 import {
   Button,
   Card,
+  CloudStatusBanner,
   ConfirmDialogModal,
   Field,
   ValidationSummary,
@@ -19,7 +20,7 @@ export default function AddPersonScreen() {
   const router = useRouter();
   const palette = usePalette();
   const { showToast } = useToast();
-  const { people, addPerson } = useLedger();
+  const { people, isOnline, addPerson } = useLedger();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -92,6 +93,7 @@ export default function AddPersonScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled">
+      <CloudStatusBanner />
       <ValidationSummary errors={errors} />
 
       <Card style={styles.formCard}>
@@ -125,9 +127,11 @@ export default function AddPersonScreen() {
       </Card>
 
       <Button
-        label={saving ? 'Saving...' : 'Save Person'}
+        label={
+          saving ? 'Saving...' : !isOnline ? 'Offline — Connect to Save' : 'Save Person'
+        }
         onPress={handleSave}
-        disabled={saving}
+        disabled={saving || !isOnline}
       />
 
       <ConfirmDialogModal
