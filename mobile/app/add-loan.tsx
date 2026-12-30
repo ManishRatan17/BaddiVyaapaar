@@ -22,6 +22,11 @@ import {
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import {
+  filterEligibleAccounts,
+  paymentModeToAccountType,
+  resolveAccountForPaymentMode,
+} from '@/src/domain/accounts';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import {
@@ -133,11 +138,16 @@ export default function AddLoanScreen() {
     [people, effectivePersonId]
   );
 
-  const effectiveAccountId = useMemo(() => {
-    if (accountId && accounts.some((a) => a.id === accountId)) return accountId;
-    const matched = accounts.find((a) => a.type === paymentMethod);
-    return matched?.id ?? accounts[0]?.id ?? '';
-  }, [accountId, accounts, paymentMethod]);
+  const eligibleAccounts = useMemo(
+    () => filterEligibleAccounts(accounts),
+    [accounts]
+  );
+
+  const selectedAccount = useMemo(
+    () => resolveAccountForPaymentMode(eligibleAccounts, paymentMethod, accountId),
+    [eligibleAccounts, paymentMethod, accountId]
+  );
+  const effectiveAccountId = selectedAccount?.id ?? '';
 
   const parsedAmountPaise = useMemo(() => {
     try {
@@ -637,8 +647,12 @@ export default function AddLoanScreen() {
                       key={mode.value}
                       onPress={() => {
                         setPaymentMethod(mode.value);
-                        const match = accounts.find((a) => a.type === mode.value);
-                        if (match) setAccountId(match.id);
+                        const match = resolveAccountForPaymentMode(
+                          eligibleAccounts,
+                          mode.value,
+                          ''
+                        );
+                        setAccountId(match?.id ?? '');
                       }}
                       style={[
                         styles.modePill,
@@ -674,13 +688,13 @@ export default function AddLoanScreen() {
               </View>
 
               {/* Account Selector (synced with backend accounts schema) */}
-              {accounts.length > 0 ? (
+              {eligibleAccounts.length > 0 ? (
                 <View style={{ gap: 6, marginTop: 2 }}>
                   <Text style={[styles.sectionLabel, { color: palette.textSecondary, fontSize: 12 }]}>
                     Account
                   </Text>
                   <View style={styles.paymentModeRow}>
-                    {accounts.map((acc) => {
+                    {eligibleAccounts.map((acc) => {
                       const active = effectiveAccountId === acc.id;
                       const activeBorder = direction === 'LENT' ? '#10B981' : '#F59E0B';
                       const activeFill =
@@ -694,7 +708,18 @@ export default function AddLoanScreen() {
                       return (
                         <Pressable
                           key={acc.id}
-                          onPress={() => setAccountId(acc.id)}
+                          onPress={() => {
+                            setAccountId(acc.id);
+                            if (
+                              acc.type === 'CASH' ||
+                              acc.type === 'BANK' ||
+                              acc.type === 'UPI'
+                            ) {
+                              if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
+                                setPaymentMethod(acc.type);
+                              }
+                            }
+                          }}
                           style={[
                             styles.modePill,
                             {
@@ -718,6 +743,18 @@ export default function AddLoanScreen() {
                     })}
                   </View>
                 </View>
+              ) : null}
+
+              {!selectedAccount ? (
+                <InlineBanner
+                  tone="warning"
+                  title={`No ${paymentModeToAccountType(paymentMethod)} Account`}
+                  message={`Add a ${paymentModeToAccountType(
+                    paymentMethod
+                  )} account before saving with ${paymentMethod}.`}
+                  actionLabel="Add Account"
+                  onAction={() => router.push('/accounts')}
+                />
               ) : null}
 
               {/* Optional UTR / Reference */}

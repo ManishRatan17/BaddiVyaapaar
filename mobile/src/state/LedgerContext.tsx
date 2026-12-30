@@ -32,6 +32,10 @@ import type {
   PersonRecord,
   SqlExecutor,
 } from '@/src/db/types';
+import {
+  paymentModeToAccountType,
+  resolveAccountForPaymentMode,
+} from '@/src/domain/accounts';
 import { assertNotFutureDate } from '@/src/domain/dates';
 import {
   computeLoanPosition,
@@ -563,8 +567,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       if (!rateCheck.ok) {
         throw new Error(rateCheck.error);
       }
-      if (!input.accountId) {
-        throw new Error('Please select a Cash, Bank, or UPI account.');
+      const targetMode = input.paymentMethod ?? 'UPI';
+      const resolvedAccount = resolveAccountForPaymentMode(
+        accounts,
+        targetMode,
+        input.accountId
+      );
+      if (!resolvedAccount) {
+        const neededType = paymentModeToAccountType(targetMode);
+        throw new Error(
+          `No ${neededType} account found. Add a ${neededType} account in Accounts & Balances.`
+        );
       }
 
       // Server expects monthlyRatePpm (convert annual to monthly equivalent if needed).
@@ -578,7 +591,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           {
             personId: input.personId,
             direction: input.direction,
-            accountId: input.accountId,
+            accountId: resolvedAccount.id,
             effectiveDate: input.startDate,
             amountPaise: input.principalPaise.toString(),
             monthlyRatePpm: monthlyRatePpm.toString(),
@@ -614,7 +627,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return handleWriteError(err);
       }
     },
-    [assertOnlineWrite, refreshFromServer, handleWriteError]
+    [assertOnlineWrite, accounts, refreshFromServer, handleWriteError]
   );
 
   const recordPayment = useCallback(
@@ -632,8 +645,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         'Payment date',
         'loan start date'
       );
-      if (!input.accountId) {
-        throw new Error('Please select a Cash, Bank, or UPI account.');
+      const resolvedAccount = resolveAccountForPaymentMode(
+        accounts,
+        input.paymentMethod,
+        input.accountId
+      );
+      if (!resolvedAccount) {
+        const neededType = paymentModeToAccountType(input.paymentMethod);
+        throw new Error(
+          `No ${neededType} account found. Add a ${neededType} account in Accounts & Balances.`
+        );
       }
 
       const validation = validateRepaymentAgainstPosition(summary.position, {
@@ -662,7 +683,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           {
             paymentId,
             expectedVersion: summary.loan.version,
-            accountId: input.accountId,
+            accountId: resolvedAccount.id,
             effectiveDate: input.effectiveDate,
             amountPaise: totalPaise.toString(),
             referenceNo: input.referenceNo?.trim() || undefined,
@@ -675,7 +696,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         return handleWriteError(err);
       }
     },
-    [assertOnlineWrite, summaries, refreshFromServer, handleWriteError]
+    [assertOnlineWrite, accounts, summaries, refreshFromServer, handleWriteError]
   );
 
   const addPrincipalTopUp = useCallback(

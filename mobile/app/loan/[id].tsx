@@ -19,6 +19,11 @@ import {
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import {
+  filterEligibleAccounts,
+  paymentModeToAccountType,
+  resolveAccountForPaymentMode,
+} from '@/src/domain/accounts';
 import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
 import {
   allocatePaymentWaterfall,
@@ -142,10 +147,13 @@ export default function LoanDetailScreen() {
   const accent = isLent ? palette.lent : palette.borrowed;
   const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
   const activeRate = ratePeriods[ratePeriods.length - 1];
-  const effectiveAccountId =
-    accountId && accounts.some((a) => a.id === accountId)
-      ? accountId
-      : accounts.find((a) => a.type === paymentMethod)?.id ?? accounts[0]?.id ?? '';
+  const eligibleAccounts = filterEligibleAccounts(accounts);
+  const selectedAccount = resolveAccountForPaymentMode(
+    eligibleAccounts,
+    paymentMethod,
+    accountId
+  );
+  const effectiveAccountId = selectedAccount?.id ?? '';
 
   const reversedIds = new Set(
     events
@@ -665,8 +673,12 @@ export default function LoanDetailScreen() {
                   key={mode.value}
                   onPress={() => {
                     setPaymentMethod(mode.value);
-                    const match = accounts.find((a) => a.type === mode.value);
-                    if (match) setAccountId(match.id);
+                    const match = resolveAccountForPaymentMode(
+                      eligibleAccounts,
+                      mode.value,
+                      ''
+                    );
+                    setAccountId(match?.id ?? '');
                   }}
                   style={[
                     styles.modePill,
@@ -697,19 +709,30 @@ export default function LoanDetailScreen() {
               );
             })}
           </View>
-          {accounts.length > 0 ? (
+          {eligibleAccounts.length > 0 ? (
             <>
               <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
                 Account
               </Text>
               <View style={styles.paymentModeRow}>
-                {accounts.map((acc) => {
+                {eligibleAccounts.map((acc) => {
                   const active = effectiveAccountId === acc.id;
                   const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
                   return (
                     <Pressable
                       key={acc.id}
-                      onPress={() => setAccountId(acc.id)}
+                      onPress={() => {
+                        setAccountId(acc.id);
+                        if (
+                          acc.type === 'CASH' ||
+                          acc.type === 'BANK' ||
+                          acc.type === 'UPI'
+                        ) {
+                          if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
+                            setPaymentMethod(acc.type);
+                          }
+                        }
+                      }}
                       style={[
                         styles.modePill,
                         {
@@ -793,19 +816,30 @@ export default function LoanDetailScreen() {
               />
             </View>
           </View>
-          {accounts.length > 0 ? (
+          {eligibleAccounts.length > 0 ? (
             <>
               <Text style={[styles.fieldLabel, { color: palette.textSecondary, marginBottom: -4 }]}>
                 Account
               </Text>
               <View style={styles.paymentModeRow}>
-                {accounts.map((acc) => {
+                {eligibleAccounts.map((acc) => {
                   const active = effectiveAccountId === acc.id;
                   const activeFill = isLent ? palette.lentBg : palette.borrowedBg;
                   return (
                     <Pressable
                       key={acc.id}
-                      onPress={() => setAccountId(acc.id)}
+                      onPress={() => {
+                        setAccountId(acc.id);
+                        if (
+                          acc.type === 'CASH' ||
+                          acc.type === 'BANK' ||
+                          acc.type === 'UPI'
+                        ) {
+                          if (paymentMethod !== 'CHEQUE' || acc.type !== 'BANK') {
+                            setPaymentMethod(acc.type);
+                          }
+                        }
+                      }}
                       style={[
                         styles.modePill,
                         {
