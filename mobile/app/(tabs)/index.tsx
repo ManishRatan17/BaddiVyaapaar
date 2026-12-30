@@ -205,7 +205,7 @@ export default function HomeDashboardScreen() {
     [overdueLoans]
   );
 
-  // Expected simple interest for one full month across currently active lendings
+  // Expected simple interest for one full month across currently active lendings & borrowings
   const expectedMonthlyInterestPaise = useMemo(
     () =>
       computeTotalExpectedMonthlyInterestPaise(
@@ -219,6 +219,21 @@ export default function HomeDashboardScreen() {
         })
       ),
     [activeLentSummaries]
+  );
+
+  const expectedBorrowedInterestPaise = useMemo(
+    () =>
+      computeTotalExpectedMonthlyInterestPaise(
+        activeBorrowedSummaries.map((s) => {
+          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
+          return {
+            principalOutstandingPaise: s.position.principalOutstandingPaise,
+            ratePpm: latestRate?.ratePpm ?? 0n,
+            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
+          };
+        })
+      ),
+    [activeBorrowedSummaries]
   );
 
   const activeList =
@@ -324,13 +339,24 @@ export default function HomeDashboardScreen() {
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <Text
-              style={[
-                styles.cardTitle,
-                { color: isLentSelected ? lentAccent : palette.textSecondary },
-              ]}>
-              Money Lent
-            </Text>
+            <View style={styles.cardHeaderRow}>
+              <Text
+                style={[
+                  styles.cardTitle,
+                  { color: isLentSelected ? lentAccent : palette.textSecondary },
+                ]}>
+                Money Lent
+              </Text>
+              <View
+                style={[
+                  styles.estBadge,
+                  { backgroundColor: palette.lentBg, borderColor: palette.lent },
+                ]}>
+                <Text style={[styles.estBadgeText, { color: lentAccent }]}>
+                  +{formatINR(expectedMonthlyInterestPaise)}/mo
+                </Text>
+              </View>
+            </View>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
@@ -339,6 +365,11 @@ export default function HomeDashboardScreen() {
             </Text>
             <Text style={[styles.cardSub, { color: palette.textMuted }]}>
               {displayStats.lentSubLabel}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.cardEstLine, { color: lentAccent }]}>
+              Expected interest: +{formatINR(expectedMonthlyInterestPaise)}/mo
             </Text>
           </Pressable>
 
@@ -355,13 +386,24 @@ export default function HomeDashboardScreen() {
                 opacity: pressed ? 0.86 : 1,
               },
             ]}>
-            <Text
-              style={[
-                styles.cardTitle,
-                { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
-              ]}>
-              Money Borrowed
-            </Text>
+            <View style={styles.cardHeaderRow}>
+              <Text
+                style={[
+                  styles.cardTitle,
+                  { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
+                ]}>
+                Money Borrowed
+              </Text>
+              <View
+                style={[
+                  styles.estBadge,
+                  { backgroundColor: palette.borrowedBg, borderColor: palette.borrowed },
+                ]}>
+                <Text style={[styles.estBadgeText, { color: borrowedAccent }]}>
+                  -{formatINR(expectedBorrowedInterestPaise)}/mo
+                </Text>
+              </View>
+            </View>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
@@ -371,24 +413,16 @@ export default function HomeDashboardScreen() {
             <Text style={[styles.cardSub, { color: palette.textMuted }]}>
               {displayStats.borrowedSubLabel}
             </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.cardEstLine, { color: borrowedAccent }]}>
+              Expected to pay: {formatINR(expectedBorrowedInterestPaise)}/mo
+            </Text>
           </Pressable>
         </View>
 
-        {/* Expected Monthly Interest & Net Pills */}
+        {/* Right-aligned Net Pill */}
         <View style={styles.netRow}>
-          <View
-            style={[
-              styles.netPill,
-              {
-                backgroundColor: palette.lentBg,
-                borderColor: palette.lent,
-                marginRight: 'auto',
-              },
-            ]}>
-            <Text style={[styles.netPillText, { color: lentAccent }]}>
-              Expected / mo: +{formatINR(expectedMonthlyInterestPaise)}
-            </Text>
-          </View>
           <View
             style={[
               styles.netPill,
@@ -678,6 +712,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.2,
+    flexShrink: 1,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  estBadge: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  estBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  cardEstLine: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
   },
   cardAmount: {
     fontSize: 26,
