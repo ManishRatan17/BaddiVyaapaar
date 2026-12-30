@@ -394,13 +394,6 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       );
     },
 
-    async fetchReports(asOf?: LocalDate): Promise<ServerReportResponse> {
-      const qs = asOf
-        ? `?asOf=${encodeURIComponent(asOf)}&limit=100&offset=0`
-        : '?limit=100&offset=0';
-      return request<ServerReportResponse>(`/api/v1/reports${qs}`);
-    },
-
     async fetchSnapshot(): Promise<CloudSnapshot> {
       for (let attempt = 0; ; attempt++) {
         const { snapshot } = await freshness();

@@ -1,6 +1,5 @@
 export {
   ConfirmDialogModal,
-  DangerLeftBorderCard,
   DashedEmptyCard,
   ErrorCodeBadgeCard,
   ExportErrorCard,
@@ -9,12 +8,8 @@ export {
   LockedActionModal,
   NotFoundCard,
   OfflineRetryBanner,
-  OverdueAlertBanner,
   PaymentReceiptCard,
-  RestrictedCard,
   SearchZeroMatchCard,
-  SessionTimeoutBar,
-  TopAccentBanner,
   UnsavedChangesSheet,
   ValidationSummary,
 } from './Alerts';

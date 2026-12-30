@@ -336,60 +336,6 @@ export function SearchZeroMatchCard({
   );
 }
 
-/** #02 Danger Left-Border Strip — blocked/error card with inline action buttons. */
-export function DangerLeftBorderCard({
-  title,
-  message,
-  primaryLabel,
-  onPrimary,
-  secondaryLabel,
-  onSecondary,
-}: {
-  title: string;
-  message: string;
-  primaryLabel?: string;
-  onPrimary?: () => void;
-  secondaryLabel?: string;
-  onSecondary?: () => void;
-}) {
-  const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#F43F5E' : '#DC2626';
-  const bg = isDark ? 'rgba(244, 63, 94, 0.08)' : '#FEF2F2';
-  const border = isDark ? 'rgba(244, 63, 94, 0.28)' : '#FECACA';
-
-  return (
-    <View
-      style={[
-        styles.leftBorderCard,
-        { backgroundColor: bg, borderColor: border, borderLeftColor: accent },
-      ]}>
-      <Text style={[styles.leftBorderTitle, { color: accent }]}>△ {title}</Text>
-      <Text style={[styles.bannerMessage, { color: palette.textSecondary }]}>
-        {message}
-      </Text>
-      {(primaryLabel && onPrimary) || (secondaryLabel && onSecondary) ? (
-        <View style={styles.leftBorderActions}>
-          {primaryLabel && onPrimary ? (
-            <Pressable
-              onPress={onPrimary}
-              style={[styles.miniDangerBtn, { backgroundColor: accent }]}>
-              <Text style={styles.miniDangerBtnText}>{primaryLabel}</Text>
-            </Pressable>
-          ) : null}
-          {secondaryLabel && onSecondary ? (
-            <Pressable onPress={onSecondary} style={styles.miniCancelBtn}>
-              <Text style={[styles.miniCancelText, { color: palette.textMuted }]}>
-                {secondaryLabel}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 /** #05 Destructive Confirm Box — sleek replacement for OS Alert.alert confirmations. */
 export function ConfirmDialogModal({
   visible,
@@ -477,46 +423,6 @@ export function ConfirmDialogModal({
         </Pressable>
       </Pressable>
     </Modal>
-  );
-}
-
-/** #06 Top Accent Strip Banner */
-export function TopAccentBanner({
-  title,
-  message,
-  actionLabel,
-  onAction,
-}: {
-  title: string;
-  message: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#F43F5E' : '#DC2626';
-  return (
-    <View
-      style={[
-        styles.topAccentCard,
-        {
-          backgroundColor: isDark ? '#141920' : palette.card,
-          borderColor: palette.border,
-          borderTopColor: accent,
-        },
-      ]}>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={[styles.topAccentTitle, { color: palette.text }]}>{title}</Text>
-        <Text style={[styles.bannerMessage, { color: palette.textMuted }]}>{message}</Text>
-      </View>
-      {actionLabel && onAction ? (
-        <Pressable
-          onPress={onAction}
-          style={[styles.topAccentBtn, { borderColor: accent }]}>
-          <Text style={[styles.topAccentBtnText, { color: accent }]}>{actionLabel}</Text>
-        </Pressable>
-      ) : null}
-    </View>
   );
 }
 
@@ -641,88 +547,6 @@ export function OfflineRetryBanner({
   );
 }
 
-/** #12 Restricted Access Card */
-export function RestrictedCard({
-  badge = 'ACCESS RESTRICTED',
-  title,
-  message,
-  actionLabel,
-  onAction,
-}: {
-  badge?: string;
-  title: string;
-  message: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#F43F5E' : '#DC2626';
-  return (
-    <View
-      style={[
-        styles.restrictedCard,
-        {
-          backgroundColor: isDark ? '#1A0F13' : '#FEF2F2',
-          borderColor: isDark ? 'rgba(244,63,94,0.4)' : '#FECACA',
-        },
-      ]}>
-      <Text style={[styles.offlineEyebrow, { color: accent }]}>{badge}</Text>
-      <Text style={[styles.lockedTitle, { color: palette.text, textAlign: 'left' }]}>
-        {title}
-      </Text>
-      <Text style={[styles.bannerMessage, { color: palette.textMuted }]}>{message}</Text>
-      {actionLabel && onAction ? (
-        <Pressable
-          onPress={onAction}
-          style={[styles.topAccentBtn, { borderColor: accent, alignSelf: 'flex-start' }]}>
-          <Text style={[styles.topAccentBtnText, { color: accent }]}>{actionLabel}</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** #14 Session Timeout Bar */
-export function SessionTimeoutBar({
-  remainingText,
-  progressPct,
-  onStaySignedIn,
-}: {
-  remainingText: string;
-  progressPct: number;
-  onStaySignedIn: () => void;
-}) {
-  const isDark = useColorScheme() === 'dark';
-  const amber = '#F59E0B';
-  return (
-    <View
-      style={[
-        styles.timeoutCard,
-        {
-          backgroundColor: isDark ? 'rgba(245,158,11,0.12)' : '#FEF6E7',
-          borderColor: amber,
-        },
-      ]}>
-      <View style={styles.receiptTop}>
-        <Text style={[styles.bannerTitle, { color: amber }]}>Session Expiring Soon</Text>
-        <Text style={[styles.timeoutCode, { color: amber }]}>{remainingText}</Text>
-      </View>
-      <View style={styles.timeoutTrack}>
-        <View
-          style={[
-            styles.timeoutFill,
-            { width: `${Math.max(0, Math.min(100, progressPct))}%`, backgroundColor: amber },
-          ]}
-        />
-      </View>
-      <Pressable onPress={onStaySignedIn} style={[styles.stayBtn, { backgroundColor: amber }]}>
-        <Text style={styles.stayBtnText}>Stay Signed In</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 /** #17 Compact Bottom Sheet — Unsaved Changes confirmation. */
 export function UnsavedChangesSheet({
   visible,
@@ -813,43 +637,6 @@ export function ExportErrorCard({
         </Pressable>
       </View>
     </View>
-  );
-}
-
-/** #20 Overdue Alert Banner */
-export function OverdueAlertBanner({
-  count,
-  totalAmountText,
-  onPress,
-}: {
-  count: number;
-  totalAmountText: string;
-  onPress?: () => void;
-}) {
-  const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#FB7185' : '#B91C1C';
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[
-        styles.overdueBanner,
-        {
-          backgroundColor: isDark ? 'rgba(244,63,94,0.12)' : '#FEF2F2',
-          borderColor: isDark ? 'rgba(244,63,94,0.4)' : '#FCA5A5',
-        },
-      ]}>
-      <View style={styles.receiptTop}>
-        <Text style={[styles.offlineEyebrow, { color: accent }]}>URGENT</Text>
-        <Text style={[styles.receiptAmount, { color: accent }]}>{totalAmountText}</Text>
-      </View>
-      <Text style={[styles.topAccentTitle, { color: palette.text }]}>
-        {count} {count === 1 ? 'Loan Is' : 'Loans Are'} Overdue
-      </Text>
-      <Text style={[styles.bannerMessage, { color: palette.textMuted }]}>
-        Tap to inspect and record repayment or follow up.
-      </Text>
-    </Pressable>
   );
 }
 
