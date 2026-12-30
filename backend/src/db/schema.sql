@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS loans (
   day_count_convention TEXT NOT NULL
     CHECK (day_count_convention IN ('THIRTY_DAY_MONTH', 'ACTUAL_365', 'ACTUAL_ACTUAL')),
   include_start_date BOOLEAN NOT NULL DEFAULT TRUE,
+  calendar_month_proration BOOLEAN NOT NULL DEFAULT FALSE,
   start_date DATE NOT NULL,
   maturity_date DATE,
   notes TEXT,
@@ -280,7 +281,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_owner_entity
 -- ---------------------------------------------------------------------------
 -- 11. Financial accuracy views (strictly exclude reversed transactions)
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE VIEW v_active_transactions AS
+CREATE OR REPLACE VIEW v_active_transactions WITH (security_invoker = true) AS
 SELECT t.*
 FROM transactions t
 WHERE t.event_type <> 'REVERSAL'
@@ -292,7 +293,7 @@ WHERE t.event_type <> 'REVERSAL'
       AND r.reverses_event_id = t.id
   );
 
-CREATE OR REPLACE VIEW v_loan_cash_summary AS
+CREATE OR REPLACE VIEW v_loan_cash_summary WITH (security_invoker = true) AS
 SELECT
   l.owner_id,
   l.id AS loan_id,
@@ -330,7 +331,7 @@ LEFT JOIN v_active_transactions t
   ON t.owner_id = a.owner_id AND t.id = a.transaction_id
 GROUP BY l.owner_id, l.id, l.person_id, l.direction, l.status;
 
-CREATE OR REPLACE VIEW v_monthly_cash_flow AS
+CREATE OR REPLACE VIEW v_monthly_cash_flow WITH (security_invoker = true) AS
 SELECT
   t.owner_id,
   DATE_TRUNC('month', t.effective_date)::DATE AS month_start,
@@ -369,7 +370,7 @@ JOIN loans l
   ON l.owner_id = a.owner_id AND l.id = a.loan_id
 GROUP BY t.owner_id, DATE_TRUNC('month', t.effective_date)::DATE;
 
-CREATE OR REPLACE VIEW v_account_balances AS
+CREATE OR REPLACE VIEW v_account_balances WITH (security_invoker = true) AS
 SELECT
   acc.owner_id,
   acc.id AS account_id,
