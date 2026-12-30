@@ -214,6 +214,7 @@ export default function HomeDashboardScreen() {
           monthAsOf
         );
         lentUnpaidIntPaise += pos.interestUnpaidPaise;
+        lentPrincipalPaise += pos.principalOutstandingPaise;
         if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
           const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
           lentExpectedItems.push({
@@ -228,12 +229,7 @@ export default function HomeDashboardScreen() {
         if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
         for (const a of ev.allocations) {
           if (a.loanId !== s.loan.id) continue;
-          if (
-            (ev.type === 'DISBURSEMENT' || ev.type === 'OPENING_BALANCE') &&
-            a.component === 'PRINCIPAL'
-          ) {
-            lentPrincipalPaise += a.amountPaise;
-          } else if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
+          if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
             lentIntReceivedPaise += a.amountPaise;
           }
         }
@@ -258,6 +254,7 @@ export default function HomeDashboardScreen() {
           monthAsOf
         );
         borrowedUnpaidIntPaise += pos.interestUnpaidPaise;
+        borrowedPrincipalPaise += pos.principalOutstandingPaise;
         if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
           const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
           borrowedExpectedItems.push({
@@ -272,12 +269,7 @@ export default function HomeDashboardScreen() {
         if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
         for (const a of ev.allocations) {
           if (a.loanId !== s.loan.id) continue;
-          if (
-            (ev.type === 'DISBURSEMENT' || ev.type === 'OPENING_BALANCE') &&
-            a.component === 'PRINCIPAL'
-          ) {
-            borrowedPrincipalPaise += a.amountPaise;
-          } else if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
+          if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
             borrowedIntPaidPaise += a.amountPaise;
           }
         }
