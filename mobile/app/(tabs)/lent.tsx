@@ -1,15 +1,23 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Badge, Button, Card, EmptyState, usePalette } from '@/components/ui';
+import { Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function LentLoansScreen() {
   const router = useRouter();
   const palette = usePalette();
   const { lentSummaries, kpis } = useLedger();
+
+  const activeLoans = lentSummaries.filter(
+    (s) => !isLoanSettled(s.loan.status, s.position)
+  );
+  const settledLoans = lentSummaries.filter((s) =>
+    isLoanSettled(s.loan.status, s.position)
+  );
 
   if (lentSummaries.length === 0) {
     return (
@@ -55,7 +63,7 @@ export default function LentLoansScreen() {
         onPress={() => router.push('/add-loan?direction=LENT')}
       />
 
-      {lentSummaries.map(({ loan, person, position }) => (
+      {activeLoans.map(({ loan, person, position }) => (
         <Pressable
           key={loan.id}
           onPress={() => router.push(`/loan/${loan.id}`)}
@@ -83,6 +91,42 @@ export default function LentLoansScreen() {
           </Card>
         </Pressable>
       ))}
+
+      {activeLoans.length === 0 ? (
+        <Card style={styles.loanCard}>
+          <Text style={[styles.metaMuted, { color: palette.textMuted }]}>
+            No active lent loans. All previously lent loans are settled below.
+          </Text>
+        </Card>
+      ) : null}
+
+      {settledLoans.length > 0 ? (
+        <>
+          <SectionHeader
+            title="Settled Loans"
+            trailing={`${settledLoans.length} closed`}
+          />
+          {settledLoans.map(({ loan, person, position }) => (
+            <Pressable
+              key={loan.id}
+              onPress={() => router.push(`/loan/${loan.id}`)}
+              style={({ pressed }) => [pressed && { opacity: 0.84 }]}>
+              <Card style={[styles.loanCard, { opacity: 0.82 }]}>
+                <View style={styles.cardTop}>
+                  <Text style={[styles.personName, { color: palette.text }]}>
+                    {person.name}
+                  </Text>
+                  <Badge label="Settled" tone="info" />
+                </View>
+                <Text style={[styles.metaMuted, { color: palette.textMuted }]}>
+                  Repaid {formatINR(position.principalDisbursedPaise)} · Collected int.{' '}
+                  {formatINR(position.interestPaidPaise)} · Since {loan.startDate}
+                </Text>
+              </Card>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
     </ScrollView>
   );
 }

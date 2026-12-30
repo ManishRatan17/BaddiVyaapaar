@@ -15,6 +15,7 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
 import { canDeletePerson } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
 
@@ -85,6 +86,12 @@ export default function PersonDetailScreen() {
 
   const lentLoans = lentSummaries.filter((s) => s.person.id === person.id);
   const borrowedLoans = borrowedSummaries.filter((s) => s.person.id === person.id);
+  const activeLentCount = lentLoans.filter(
+    (s) => !isLoanSettled(s.loan.status, s.position)
+  ).length;
+  const activeBorrowedCount = borrowedLoans.filter(
+    (s) => !isLoanSettled(s.loan.status, s.position)
+  ).length;
   const totalLentDue = lentLoans.reduce(
     (sum, s) => sum + s.position.totalOutstandingPaise,
     0n
@@ -134,7 +141,7 @@ export default function PersonDetailScreen() {
 
       <View style={styles.row}>
         <Card style={styles.statCard}>
-          <Badge label={`Owes Me · ${lentLoans.length}`} tone="lent" />
+          <Badge label={`Owes Me · ${activeLentCount}`} tone="lent" />
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -143,7 +150,7 @@ export default function PersonDetailScreen() {
           </Text>
         </Card>
         <Card style={styles.statCard}>
-          <Badge label={`I Owe · ${borrowedLoans.length}`} tone="borrowed" />
+          <Badge label={`I Owe · ${activeBorrowedCount}`} tone="borrowed" />
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -185,6 +192,7 @@ export default function PersonDetailScreen() {
         ) : (
           allLoans.map(({ loan, position, ratePeriods }, idx) => {
             const isLent = loan.direction === 'LENT';
+            const settled = isLoanSettled(loan.status, position);
             const latestRate = ratePeriods[ratePeriods.length - 1];
             return (
               <Pressable
@@ -196,14 +204,17 @@ export default function PersonDetailScreen() {
                   pressed && { backgroundColor: palette.surfaceSubtle },
                 ]}>
                 <View style={{ flex: 1, gap: 3 }}>
-                  <Badge
-                    label={`${isLent ? 'Lent' : 'Borrowed'} · ${
-                      latestRate
-                        ? formatRatePpm(latestRate.ratePpm, latestRate.ratePeriod)
-                        : '0%'
-                    }`}
-                    tone={isLent ? 'lent' : 'borrowed'}
-                  />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Badge
+                      label={`${isLent ? 'Lent' : 'Borrowed'} · ${
+                        latestRate
+                          ? formatRatePpm(latestRate.ratePpm, latestRate.ratePeriod)
+                          : '0%'
+                      }`}
+                      tone={isLent ? 'lent' : 'borrowed'}
+                    />
+                    {settled ? <Badge label="Settled" tone="info" /> : null}
+                  </View>
                   <Text style={[styles.meta, { color: palette.textMuted }]}>
                     Principal {formatINR(position.principalOutstandingPaise)} · Unpaid int.{' '}
                     {formatINR(position.interestUnpaidPaise)}

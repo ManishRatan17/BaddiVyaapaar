@@ -37,6 +37,7 @@ import {
   computeLoanPosition,
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
+import { deriveLoanStatus, isLoanSettled } from '@/src/domain/settlement';
 import {
   assertOnOrAfterDate,
   validateIndianPhone,
@@ -271,8 +272,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (!terms) continue;
       const position = computeLoanPosition(terms, events, asOfDate);
+      const effectiveStatus = deriveLoanStatus(loan.status, position);
       nextSummaries.push({
-        loan,
+        loan:
+          effectiveStatus === loan.status
+            ? loan
+            : { ...loan, status: effectiveStatus },
         person,
         position,
         events,
@@ -716,10 +721,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       totalPayablePaise: finalPayTotal,
       interestPaidPaise,
       netInterestCashFlowPaise: interestCollectedPaise - interestPaidPaise,
-      lentCount: lentSummaries.length,
-      borrowedCount: borrowedSummaries.length,
+      lentCount: lentSummaries.filter(
+        (s) => !isLoanSettled(s.loan.status, s.position)
+      ).length,
+      borrowedCount: borrowedSummaries.filter(
+        (s) => !isLoanSettled(s.loan.status, s.position)
+      ).length,
     };
-  }, [summaries, lentSummaries.length, borrowedSummaries.length, isOnline, serverReportTotals]);
+  }, [summaries, lentSummaries, borrowedSummaries, isOnline, serverReportTotals]);
 
   const getLoanSummary = useCallback(
     (loanId: string) => summaries.find((s) => s.loan.id === loanId),

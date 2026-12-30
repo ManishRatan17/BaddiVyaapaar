@@ -19,6 +19,7 @@ import {
 import { Radius, Spacing } from '@/constants/Colors';
 import { getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
 import type { Direction, Paise, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 
@@ -86,6 +87,15 @@ export default function HomeDashboardScreen() {
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
+  const activeLentSummaries = useMemo(
+    () => lentSummaries.filter((s) => !isLoanSettled(s.loan.status, s.position)),
+    [lentSummaries]
+  );
+  const activeBorrowedSummaries = useMemo(
+    () => borrowedSummaries.filter((s) => !isLoanSettled(s.loan.status, s.position)),
+    [borrowedSummaries]
+  );
+
   // Build dropdown options: All Time + every month present in data + last 12 months
   const monthOptions = useMemo(() => {
     const set = new Set<string>(getLast12Months(kpis.asOfDate));
@@ -110,8 +120,8 @@ export default function HomeDashboardScreen() {
         borrowedIntPaise: kpis.totalPayableInterestUnpaidPaise,
         borrowedSubLabel: `+${formatINR(kpis.totalPayableInterestUnpaidPaise)} int.`,
         netPaise: kpis.totalReceivablePaise - kpis.totalPayablePaise,
-        lentList: lentSummaries,
-        borrowedList: borrowedSummaries,
+        lentList: activeLentSummaries,
+        borrowedList: activeBorrowedSummaries,
       };
     }
 
@@ -120,10 +130,10 @@ export default function HomeDashboardScreen() {
     let borrowedPrincipalPaise: Paise = 0n;
     let borrowedIntPaidPaise: Paise = 0n;
 
-    const lentList = lentSummaries.filter((s) =>
+    const lentList = activeLentSummaries.filter((s) =>
       getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
     );
-    const borrowedList = borrowedSummaries.filter((s) =>
+    const borrowedList = activeBorrowedSummaries.filter((s) =>
       getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
     );
 
@@ -175,18 +185,18 @@ export default function HomeDashboardScreen() {
       lentList,
       borrowedList,
     };
-  }, [selectedMonth, kpis, lentSummaries, borrowedSummaries]);
+  }, [selectedMonth, kpis, lentSummaries, borrowedSummaries, activeLentSummaries, activeBorrowedSummaries]);
 
-  // Derive overdue loans dynamically (never stored in DB)
+  // Derive overdue loans dynamically (never stored in DB; exclude settled loans)
   const overdueLoans = useMemo(
     () =>
-      [...lentSummaries, ...borrowedSummaries].filter(
+      [...activeLentSummaries, ...activeBorrowedSummaries].filter(
         (s) =>
           s.loan.maturityDate !== null &&
           s.loan.maturityDate < kpis.asOfDate &&
           s.position.totalOutstandingPaise > 0n
       ),
-    [lentSummaries, borrowedSummaries, kpis.asOfDate]
+    [activeLentSummaries, activeBorrowedSummaries, kpis.asOfDate]
   );
 
   const overdueIds = useMemo(

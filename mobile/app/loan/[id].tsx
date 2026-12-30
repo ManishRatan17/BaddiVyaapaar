@@ -25,6 +25,7 @@ import {
   validateRepaymentAgainstPosition,
 } from '@/src/domain/interestEngine';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
+import { isLoanSettled } from '@/src/domain/settlement';
 import {
   assertOnOrAfterDate,
   findDuplicateReference,
@@ -137,6 +138,7 @@ export default function LoanDetailScreen() {
 
   const { loan, person, position, events, ratePeriods } = summary;
   const isLent = loan.direction === 'LENT';
+  const settled = isLoanSettled(loan.status, position);
   const accent = isLent ? palette.lent : palette.borrowed;
   const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
   const activeRate = ratePeriods[ratePeriods.length - 1];
@@ -437,10 +439,13 @@ export default function LoanDetailScreen() {
               As of {position.asOfDate}
             </Text>
           </View>
-          <Badge
-            label={isLent ? 'Lent' : 'Borrowed'}
-            tone={isLent ? 'lent' : 'borrowed'}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Badge
+              label={isLent ? 'Lent' : 'Borrowed'}
+              tone={isLent ? 'lent' : 'borrowed'}
+            />
+            {settled ? <Badge label="Settled" tone="info" /> : null}
+          </View>
         </View>
 
         <View style={styles.heroAmountBlock}>
@@ -706,18 +711,26 @@ export default function LoanDetailScreen() {
               onDismiss={() => setLastReceipt(null)}
             />
           ) : null}
-          <Button
-            label={
-              saving
-                ? 'Posting...'
-                : !isOnline
-                  ? 'Offline — Connect to Post'
-                  : 'Post Payment'
-            }
-            variant={isLent ? 'lent' : 'borrowed'}
-            onPress={handlePostPayment}
-            disabled={saving || !isOnline}
-          />
+          {settled ? (
+            <InlineBanner
+              tone="info"
+              title="Loan Settled"
+              message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
+            />
+          ) : (
+            <Button
+              label={
+                saving
+                  ? 'Posting...'
+                  : !isOnline
+                    ? 'Offline — Connect to Post'
+                    : 'Post Payment'
+              }
+              variant={isLent ? 'lent' : 'borrowed'}
+              onPress={handlePostPayment}
+              disabled={saving || !isOnline}
+            />
+          )}
         </Card>
       ) : null}
 
