@@ -96,6 +96,53 @@ export default function TransactionsScreen() {
         onChange={setFilter}
       />
 
+      {entries.length > 0 ? (
+        <Card style={styles.totalsCard}>
+          <Text style={[styles.totalsTitle, { color: palette.textMuted }]}>
+            INTEREST TOTALS ({entries.length}{' '}
+            {entries.length === 1 ? 'ENTRY' : 'ENTRIES'})
+          </Text>
+          <View style={styles.totalsRow}>
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Interest Received
+              </Text>
+              <Text style={[styles.totalValue, { color: palette.lent }]}>
+                {formatINR(interestTotals.receivedPaise)}
+              </Text>
+            </View>
+            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Interest Paid
+              </Text>
+              <Text style={[styles.totalValue, { color: palette.borrowed }]}>
+                {formatINR(interestTotals.paidPaise)}
+              </Text>
+            </View>
+            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
+                Net Interest
+              </Text>
+              <Text
+                style={[
+                  styles.totalValue,
+                  {
+                    color:
+                      interestTotals.netPaise >= 0n
+                        ? palette.lent
+                        : palette.danger,
+                  },
+                ]}>
+                {interestTotals.netPaise >= 0n ? '+' : ''}
+                {formatINR(interestTotals.netPaise)}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      ) : null}
+
       <Text style={[styles.count, { color: palette.textMuted }]}>
         {entries.length} {entries.length === 1 ? 'transaction' : 'transactions'}
       </Text>
@@ -181,53 +228,6 @@ export default function TransactionsScreen() {
           })}
         </Card>
       )}
-
-      {entries.length > 0 ? (
-        <Card style={styles.totalsCard}>
-          <Text style={[styles.totalsTitle, { color: palette.textMuted }]}>
-            INTEREST TOTALS ({entries.length}{' '}
-            {entries.length === 1 ? 'ENTRY' : 'ENTRIES'})
-          </Text>
-          <View style={styles.totalsRow}>
-            <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
-                Interest Received
-              </Text>
-              <Text style={[styles.totalValue, { color: palette.lent }]}>
-                {formatINR(interestTotals.receivedPaise)}
-              </Text>
-            </View>
-            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
-            <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
-                Interest Paid
-              </Text>
-              <Text style={[styles.totalValue, { color: palette.borrowed }]}>
-                {formatINR(interestTotals.paidPaise)}
-              </Text>
-            </View>
-            <View style={[styles.totalsDivider, { backgroundColor: palette.border }]} />
-            <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: palette.textMuted }]}>
-                Net Interest
-              </Text>
-              <Text
-                style={[
-                  styles.totalValue,
-                  {
-                    color:
-                      interestTotals.netPaise >= 0n
-                        ? palette.lent
-                        : palette.danger,
-                  },
-                ]}>
-                {interestTotals.netPaise >= 0n ? '+' : ''}
-                {formatINR(interestTotals.netPaise)}
-              </Text>
-            </View>
-          </View>
-        </Card>
-      ) : null}
     </ScrollView>
   );
 }
