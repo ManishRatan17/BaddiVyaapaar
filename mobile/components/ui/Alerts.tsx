@@ -1,7 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { Modal, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
 import { Radius, Spacing } from '@/constants/Colors';
 import { usePalette } from './usePalette';
 
@@ -78,10 +77,9 @@ export function LockedActionModal({
   onClose: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const dangerAccent = isDark ? '#F43F5E' : '#DC2626';
-  const dangerBg = isDark ? 'rgba(244, 63, 94, 0.14)' : '#FEECEC';
-  const dangerBorder = isDark ? 'rgba(244, 63, 94, 0.4)' : '#FCA5A5';
+  const dangerAccent = '#DC2626';
+  const dangerBg = '#FEECEC';
+  const dangerBorder = '#FCA5A5';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -91,7 +89,7 @@ export function LockedActionModal({
           style={[
             styles.lockedCard,
             {
-              backgroundColor: isDark ? '#141117' : palette.card,
+              backgroundColor: palette.card,
               borderColor: dangerBorder,
             },
           ]}>
@@ -130,13 +128,12 @@ export function GhostPillNotice({
   onAction?: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
   return (
     <View
       style={[
         styles.ghostPill,
         {
-          backgroundColor: isDark ? '#141920' : palette.card,
+          backgroundColor: palette.card,
           borderColor: palette.border,
         },
       ]}>
@@ -179,28 +176,27 @@ export function InlineBanner({
   onAction?: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
 
   const styleMap = {
     warning: {
-      bg: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF6E7',
-      border: isDark ? 'rgba(245, 158, 11, 0.45)' : '#F6D393',
-      accent: isDark ? '#FBBF24' : '#B45309',
+      bg: '#FEF6E7',
+      border: '#F6D393',
+      accent: '#B45309',
     },
     info: {
-      bg: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF',
-      border: isDark ? 'rgba(59, 130, 246, 0.4)' : '#BFDBFE',
-      accent: isDark ? '#60A5FA' : '#1D4ED8',
+      bg: '#EFF6FF',
+      border: '#BFDBFE',
+      accent: '#1D4ED8',
     },
     danger: {
-      bg: isDark ? 'rgba(244, 63, 94, 0.12)' : '#FEECEC',
-      border: isDark ? 'rgba(244, 63, 94, 0.45)' : '#FCA5A5',
-      accent: isDark ? '#FB7185' : '#B91C1C',
+      bg: '#FEECEC',
+      border: '#FCA5A5',
+      accent: '#B91C1C',
     },
     success: {
-      bg: isDark ? 'rgba(16, 185, 129, 0.12)' : '#EBF8F4',
-      border: isDark ? 'rgba(16, 185, 129, 0.45)' : '#A7F3D0',
-      accent: isDark ? '#34D399' : '#0B6B53',
+      bg: '#EBF8F4',
+      border: '#A7F3D0',
+      accent: '#0B6B53',
     },
   }[tone];
 
@@ -230,11 +226,10 @@ export function InlineBanner({
 
 /** #15 Validation Summary Box — displays multiple form errors cleanly in one card. */
 export function ValidationSummary({ errors }: { errors: readonly string[] }) {
-  const isDark = useColorScheme() === 'dark';
   if (errors.length === 0) return null;
-  const fg = isDark ? '#FB7185' : '#B91C1C';
-  const bg = isDark ? 'rgba(244, 63, 94, 0.1)' : '#FEECEC';
-  const border = isDark ? 'rgba(244, 63, 94, 0.4)' : '#FCA5A5';
+  const fg = '#B91C1C';
+  const bg = '#FEECEC';
+  const border = '#FCA5A5';
 
   return (
     <View style={[styles.validationBox, { backgroundColor: bg, borderColor: border }]}>
@@ -263,10 +258,9 @@ export function PaymentReceiptCard({
   onDismiss: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#34D399' : '#0B6B53';
-  const bg = isDark ? 'rgba(16, 185, 129, 0.12)' : '#EBF8F4';
-  const border = isDark ? 'rgba(16, 185, 129, 0.4)' : '#A7F3D0';
+  const accent = '#0B6B53';
+  const bg = '#EBF8F4';
+  const border = '#A7F3D0';
 
   return (
     <View style={[styles.receiptCard, { backgroundColor: bg, borderColor: border }]}>
@@ -301,7 +295,6 @@ export function SearchZeroMatchCard({
   onClear: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
   return (
     <View
       style={[
@@ -324,7 +317,7 @@ export function SearchZeroMatchCard({
         style={[
           styles.clearBtn,
           {
-            backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : palette.infoBg,
+            backgroundColor: palette.infoBg,
             borderColor: palette.info,
           },
         ]}>
@@ -357,17 +350,8 @@ export function ConfirmDialogModal({
   onConfirm: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
   const accent =
-    tone === 'danger'
-      ? isDark
-        ? '#F43F5E'
-        : '#DC2626'
-      : tone === 'warning'
-        ? isDark
-          ? '#FBBF24'
-          : '#B45309'
-        : '#10B981';
+    tone === 'danger' ? '#DC2626' : tone === 'warning' ? '#B45309' : '#10B981';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
@@ -377,8 +361,8 @@ export function ConfirmDialogModal({
           style={[
             styles.confirmCard,
             {
-              backgroundColor: isDark ? '#141920' : palette.card,
-              borderColor: isDark ? '#26303D' : palette.border,
+              backgroundColor: palette.card,
+              borderColor: palette.border,
             },
           ]}>
           <View style={styles.confirmHeader}>
@@ -386,14 +370,7 @@ export function ConfirmDialogModal({
               style={[
                 styles.confirmIcon,
                 {
-                  backgroundColor:
-                    tone === 'danger'
-                      ? isDark
-                        ? 'rgba(244,63,94,0.16)'
-                        : '#FEECEC'
-                      : isDark
-                        ? 'rgba(245,158,11,0.16)'
-                        : '#FEF6E7',
+                  backgroundColor: tone === 'danger' ? '#FEECEC' : '#FEF6E7',
                 },
               ]}>
               <Text style={{ color: accent, fontSize: 16, fontWeight: '800' }}>!</Text>
@@ -439,15 +416,14 @@ export function DashedEmptyCard({
   onAction?: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#34D399' : '#0B6B53';
+  const accent = '#0B6B53';
   return (
     <View
       style={[
         styles.dashedCard,
         {
-          backgroundColor: isDark ? 'rgba(20,25,32,0.7)' : palette.card,
-          borderColor: isDark ? '#334155' : palette.borderStrong,
+          backgroundColor: palette.card,
+          borderColor: palette.borderStrong,
         },
       ]}>
       <Text style={{ fontSize: 20 }}>✦</Text>
@@ -482,8 +458,7 @@ export function ErrorCodeBadgeCard({
   onAction: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const accent = isDark ? '#34D399' : '#0B6B53';
+  const accent = '#0B6B53';
   return (
     <View style={[styles.centerWrap, { backgroundColor: palette.background }]}>
       <View
@@ -519,14 +494,13 @@ export function OfflineRetryBanner({
   onRetry?: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const fg = isDark ? '#FB7185' : '#B91C1C';
+  const fg = '#B91C1C';
   return (
     <View
       style={[
         styles.offlineCard,
         {
-          backgroundColor: isDark ? '#141920' : palette.card,
+          backgroundColor: palette.card,
           borderColor: palette.border,
         },
       ]}>
@@ -560,8 +534,7 @@ export function UnsavedChangesSheet({
   onKeepEditing: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const danger = isDark ? '#F43F5E' : '#DC2626';
+  const danger = '#DC2626';
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onKeepEditing}>
       <Pressable style={styles.sheetBackdrop} onPress={onKeepEditing}>
@@ -570,7 +543,7 @@ export function UnsavedChangesSheet({
           style={[
             styles.unsavedSheet,
             {
-              backgroundColor: isDark ? '#141920' : palette.card,
+              backgroundColor: palette.card,
               borderColor: palette.border,
             },
           ]}>
@@ -580,7 +553,7 @@ export function UnsavedChangesSheet({
             onPress={onDiscard}
             style={[
               styles.sheetDiscardBtn,
-              { borderColor: danger, backgroundColor: isDark ? 'rgba(244,63,94,0.1)' : '#FEECEC' },
+              { borderColor: danger, backgroundColor: '#FEECEC' },
             ]}>
             <Text style={[styles.sheetDiscardText, { color: danger }]}>Discard</Text>
           </Pressable>
@@ -610,13 +583,12 @@ export function ExportErrorCard({
   onAction?: () => void;
 }) {
   const palette = usePalette();
-  const isDark = useColorScheme() === 'dark';
-  const fg = isDark ? '#FB7185' : '#B91C1C';
+  const fg = '#B91C1C';
   return (
     <View
       style={[
         styles.offlineCard,
-        { backgroundColor: isDark ? '#141920' : palette.card, borderColor: palette.border },
+        { backgroundColor: palette.card, borderColor: palette.border },
       ]}>
       <Text style={[styles.topAccentTitle, { color: palette.text }]}>{title}</Text>
       <Text style={[styles.bannerMessage, { color: palette.textMuted }]}>{message}</Text>

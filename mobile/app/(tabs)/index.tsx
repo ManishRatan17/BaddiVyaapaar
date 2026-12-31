@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,16 +8,21 @@ import {
   View,
 } from 'react-native';
 
-import { useColorScheme } from '@/components/useColorScheme';
 import {
   CloudStatusBanner,
   DashedEmptyCard,
+  MonthPickerModal,
   OfflineRetryBanner,
   usePalette,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { useSession } from '@/src/auth/SessionGate';
 import { computeTotalExpectedMonthlyInterestPaise } from '@/src/domain/expectedInterest';
+import {
+  formatMonthLabel,
+  formatRateCompact,
+  getInitials,
+} from '@/src/domain/format';
 import { computeLoanPosition, getActiveEvents } from '@/src/domain/interestEngine';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
@@ -41,29 +45,6 @@ function getGreetingName(email?: string): string {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
-const MONTH_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-function formatMonthLabel(monthKey: string): string {
-  if (monthKey === 'ALL') return 'All Time';
-  const [y, m] = monthKey.split('-');
-  const idx = Number(m) - 1;
-  if (Number.isNaN(idx) || idx < 0 || idx > 11) return monthKey;
-  return `${MONTH_NAMES[idx]} ${y}`;
-}
-
 function getLast12Months(asOfDate: string): string[] {
   const [yearStr, monthStr] = asOfDate.split('-');
   let year = Number(yearStr);
@@ -80,25 +61,9 @@ function getLast12Months(asOfDate: string): string[] {
   return result;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function formatRateCompact(ratePpm: bigint, period: RatePeriod): string {
-  const whole = ratePpm / 10_000n;
-  const frac = (ratePpm % 10_000n).toString().padStart(4, '0').replace(/0+$/, '');
-  const num = frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
-  return `${num}%/${period === 'MONTHLY' ? 'mo' : 'yr'}`;
-}
-
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const scheme = useColorScheme();
   const palette = usePalette();
-  const isDark = scheme === 'dark';
   const { user } = useSession();
   const { ready, error, kpis, lentSummaries, borrowedSummaries, refresh } = useLedger();
   const greetingName = getGreetingName(user?.email);
@@ -311,37 +276,6 @@ export default function HomeDashboardScreen() {
     [overdueLoans]
   );
 
-  // Expected simple interest for one full month across currently active lendings & borrowings
-  const expectedMonthlyInterestPaise = useMemo(
-    () =>
-      computeTotalExpectedMonthlyInterestPaise(
-        activeLentSummaries.map((s) => {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          return {
-            principalOutstandingPaise: s.position.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          };
-        })
-      ),
-    [activeLentSummaries]
-  );
-
-  const expectedBorrowedInterestPaise = useMemo(
-    () =>
-      computeTotalExpectedMonthlyInterestPaise(
-        activeBorrowedSummaries.map((s) => {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          return {
-            principalOutstandingPaise: s.position.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          };
-        })
-      ),
-    [activeBorrowedSummaries]
-  );
-
   const directionList =
     selectedDirection === 'LENT'
       ? displayStats.lentList
@@ -359,15 +293,15 @@ export default function HomeDashboardScreen() {
   const isLentSelected = selectedDirection === 'LENT';
   const netPrefix = displayStats.netPaise >= 0n ? '+' : '';
 
-  const lentActiveBg = isDark ? 'rgba(16, 185, 129, 0.12)' : '#EBF8F4';
-  const lentAccent = isDark ? '#34D399' : '#0B6B53';
-  const borrowedActiveBg = isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF3E2';
-  const borrowedAccent = isDark ? '#FBBF24' : '#A65E00';
-  const idleCardBg = isDark ? '#141920' : palette.card;
-  const idleBorder = isDark ? '#26303D' : palette.border;
-  const overdueBg = isDark ? 'rgba(244, 63, 94, 0.16)' : '#FEECEC';
-  const overdueBorder = isDark ? 'rgba(244, 63, 94, 0.45)' : '#FCA5A5';
-  const overdueFg = isDark ? '#FB7185' : '#B91C1C';
+  const lentActiveBg = '#EBF8F4';
+  const lentAccent = '#0B6B53';
+  const borrowedActiveBg = '#FEF3E2';
+  const borrowedAccent = '#A65E00';
+  const idleCardBg = palette.card;
+  const idleBorder = palette.border;
+  const overdueBg = '#FEECEC';
+  const overdueBorder = '#FCA5A5';
+  const overdueFg = '#B91C1C';
   const fabBg = '#10B981';
 
   return (
@@ -395,8 +329,8 @@ export default function HomeDashboardScreen() {
             style={({ pressed }) => [
               styles.periodPill,
               {
-                backgroundColor: isDark ? '#1B222C' : palette.surfaceSubtle,
-                borderColor: isDark ? '#2C3746' : palette.border,
+                backgroundColor: palette.surfaceSubtle,
+                borderColor: palette.border,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}>
@@ -701,11 +635,7 @@ export default function HomeDashboardScreen() {
               const latestRate = item.ratePeriods[item.ratePeriods.length - 1];
               const isOverdue = overdueIds.has(item.loan.id);
               const rowAccent = isLentSelected ? lentAccent : borrowedAccent;
-              const rowAvatarBg = isLentSelected
-                ? isDark
-                  ? '#0E2E24'
-                  : '#E6F4F0'
-                : palette.borrowedBg;
+              const rowAvatarBg = isLentSelected ? '#E6F4F0' : palette.borrowedBg;
 
               return (
                 <Pressable
@@ -759,8 +689,8 @@ export default function HomeDashboardScreen() {
                       {interestDueOnly
                         ? 'Due interest'
                         : `${formatINR(item.position.principalOutstandingPaise)} + ${formatINR(
-                            item.position.interestUnpaidPaise
-                          )} int.`}
+                          item.position.interestUnpaidPaise
+                        )} int.`}
                     </Text>
                   </View>
                 </Pressable>
@@ -784,78 +714,15 @@ export default function HomeDashboardScreen() {
         <Text style={styles.fabText}>+ New Loan</Text>
       </Pressable>
 
-      {/* Proper Month Picker Dropdown Modal */}
-      <Modal
+      {/* Shared Month Picker Dropdown Modal */}
+      <MonthPickerModal
         visible={dropdownOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setDropdownOpen(false)}>
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setDropdownOpen(false)}>
-          <Pressable
-            style={[
-              styles.dropdownSheet,
-              {
-                backgroundColor: isDark ? '#141920' : palette.card,
-                borderColor: isDark ? '#26303D' : palette.border,
-              },
-            ]}
-            onPress={(e) => e.stopPropagation()}>
-            <View style={styles.dropdownHeader}>
-              <Text style={[styles.dropdownTitle, { color: palette.text }]}>
-                Select Month
-              </Text>
-              <Pressable onPress={() => setDropdownOpen(false)}>
-                <Text style={{ color: lentAccent, fontWeight: '700', fontSize: 14 }}>
-                  Done
-                </Text>
-              </Pressable>
-            </View>
-
-            <ScrollView style={styles.dropdownScroll} showsVerticalScrollIndicator={false}>
-              {monthOptions.map((option) => {
-                const active = option === selectedMonth;
-                return (
-                  <Pressable
-                    key={option}
-                    onPress={() => {
-                      setSelectedMonth(option);
-                      setDropdownOpen(false);
-                    }}
-                    style={[
-                      styles.dropdownRow,
-                      {
-                        borderTopColor: palette.border,
-                        backgroundColor: active
-                          ? isDark
-                            ? 'rgba(16, 185, 129, 0.14)'
-                            : '#EBF8F4'
-                          : 'transparent',
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.dropdownOptionText,
-                        {
-                          color: active ? lentAccent : palette.text,
-                          fontWeight: active ? '800' : '600',
-                        },
-                      ]}>
-                      {formatMonthLabel(option)}
-                    </Text>
-                    {active ? (
-                      <Text style={{ color: lentAccent, fontWeight: '800', fontSize: 16 }}>
-                        ✓
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        title="Select Month"
+        options={monthOptions}
+        selectedMonth={selectedMonth}
+        onSelect={setSelectedMonth}
+        onClose={() => setDropdownOpen(false)}
+      />
     </View>
   );
 }

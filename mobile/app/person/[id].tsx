@@ -1,39 +1,25 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Badge,
   Button,
   Card,
-  ConfirmDialogModal,
-  LockedActionModal,
   NotFoundCard,
   SectionHeader,
   usePalette,
-  useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
+import { formatPrettyDate, formatRatePpm } from '@/src/domain/format';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
-import { canDeletePerson } from '@/src/domain/validations';
 import { useLedger } from '@/src/state/LedgerContext';
-
-function formatRatePpm(ratePpm: bigint, period: 'MONTHLY' | 'ANNUAL'): string {
-  const whole = ratePpm / 10_000n;
-  const frac = (ratePpm % 10_000n).toString().padStart(4, '0').replace(/0+$/, '');
-  const num = frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
-  return `${num}% ${period === 'MONTHLY' ? '/mo' : '/yr'}`;
-}
 
 export default function PersonDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const palette = usePalette();
-  const { people, lentSummaries, borrowedSummaries, softDeletePerson } = useLedger();
-  const { showToast } = useToast();
-  const [lockedMessage, setLockedMessage] = useState<string | null>(null);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const { people, lentSummaries, borrowedSummaries } = useLedger();
 
   const person = people.find((p) => p.id === id);
 
@@ -47,42 +33,6 @@ export default function PersonDetailScreen() {
       />
     );
   }
-
-  const handleDeletePerson = () => {
-    const check = canDeletePerson(
-      person.name,
-      allLoans.map((s) => ({
-        status: s.loan.status,
-        totalOutstandingPaise: s.position.totalOutstandingPaise,
-        principalOutstandingPaise: s.position.principalOutstandingPaise,
-        interestUnpaidPaise: s.position.interestUnpaidPaise,
-      }))
-    );
-
-    if (!check.ok) {
-      setLockedMessage(check.error);
-      return;
-    }
-
-    setConfirmDeleteOpen(true);
-  };
-
-  const executeDeletePerson = async () => {
-    setConfirmDeleteOpen(false);
-    try {
-      await softDeletePerson(person.id);
-      showToast({
-        tone: 'success',
-        title: 'Person Removed',
-        subtitle: `${person.name} removed; financial records preserved.`,
-      });
-      router.back();
-    } catch (err) {
-      setLockedMessage(
-        err instanceof Error ? err.message : 'Could not delete person.'
-      );
-    }
-  };
 
   const lentLoans = lentSummaries.filter((s) => s.person.id === person.id);
   const borrowedLoans = borrowedSummaries.filter((s) => s.person.id === person.id);
@@ -120,12 +70,6 @@ export default function PersonDetailScreen() {
               <Text style={[styles.meta, { color: palette.textMuted }]}>{person.phone}</Text>
             ) : null}
           </View>
-          <Button
-            label="Delete"
-            variant="danger"
-            compact
-            onPress={handleDeletePerson}
-          />
         </View>
         {person.address ? (
           <Text style={[styles.meta, { color: palette.textMuted }]}>
@@ -220,7 +164,7 @@ export default function PersonDetailScreen() {
                     {formatINR(position.interestUnpaidPaise)}
                   </Text>
                   <Text style={[styles.meta, { color: palette.textMuted }]}>
-                    Started {loan.startDate}
+                    Started {formatPrettyDate(loan.startDate)}
                   </Text>
                 </View>
                 <Text
@@ -235,24 +179,6 @@ export default function PersonDetailScreen() {
           })
         )}
       </Card>
-
-      <LockedActionModal
-        visible={lockedMessage !== null}
-        title="Cannot Delete Person"
-        message={lockedMessage ?? ''}
-        actionLabel="Got It"
-        onClose={() => setLockedMessage(null)}
-      />
-      <ConfirmDialogModal
-        visible={confirmDeleteOpen}
-        title="Delete Person?"
-        message={`${person.name} has no due balances or active loans. They will be removed from your People list while historical records stay preserved.`}
-        cancelLabel="Keep Person"
-        confirmLabel="Yes, Delete"
-        tone="danger"
-        onCancel={() => setConfirmDeleteOpen(false)}
-        onConfirm={executeDeletePerson}
-      />
     </ScrollView>
   );
 }

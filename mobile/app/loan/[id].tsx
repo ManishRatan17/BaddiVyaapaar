@@ -6,6 +6,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -22,12 +23,20 @@ import {
   NotFoundCard,
   SectionHeader,
   SegmentedControl,
+  TransactionRow,
   usePalette,
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
 import { computeMonthlyInterestPaise } from '@/src/domain/expectedInterest';
+import {
+  addMonthsClamped,
+  formatMonthsCompleted,
+  formatPrettyDate,
+  formatRatePpm,
+  ordinalLabel,
+} from '@/src/domain/format';
 import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
 import {
@@ -37,82 +46,6 @@ import {
 import type { RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
-
-function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
-  const whole = ratePpm / 10_000n;
-  const frac = (ratePpm % 10_000n).toString().padStart(4, '0').replace(/0+$/, '');
-  const num = frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
-  return `${num}% ${period === 'MONTHLY' ? '/mo' : '/yr'}`;
-}
-
-const SHORT_MONTHS = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-function formatPrettyDate(isoDate: string): string {
-  try {
-    const { year, month, day } = parseLocalDate(isoDate);
-    return `${String(day).padStart(2, '0')} ${SHORT_MONTHS[month - 1]} ${year}`;
-  } catch {
-    return isoDate;
-  }
-}
-
-function ordinalLabel(n: number): string {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
-  switch (n % 10) {
-    case 1: return `${n}st`;
-    case 2: return `${n}nd`;
-    case 3: return `${n}rd`;
-    default: return `${n}th`;
-  }
-}
-
-function addMonthsClamped(isoDate: string, count: number): string {
-  const { year, month, day } = parseLocalDate(isoDate);
-  const totalMonths = year * 12 + (month - 1) + count;
-  const targetYear = Math.floor(totalMonths / 12);
-  const targetMonth = (totalMonths % 12) + 1;
-  const maxDay = new Date(targetYear, targetMonth, 0).getDate();
-  const clampedDay = Math.min(day, maxDay);
-  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
-}
-
-function formatMonthsCompleted(startDate: string, asOfDate: string): string {
-  try {
-    const start = parseLocalDate(startDate);
-    const end = parseLocalDate(asOfDate);
-    let months = (end.year - start.year) * 12 + (end.month - start.month);
-    if (end.day < start.day) months -= 1;
-    if (months < 0) months = 0;
-    const suffix =
-      months % 100 >= 11 && months % 100 <= 13
-        ? 'ᵗʰ'
-        : months % 10 === 1
-          ? 'ˢᵗ'
-          : months % 10 === 2
-            ? 'ⁿᵈ'
-            : months % 10 === 3
-              ? 'ʳᵈ'
-              : 'ᵗʰ';
-
-    return `${months}${suffix} Month`;
-  } catch {
-    return '';
-  }
-}
-
-function formatDayCount(convention: string): string {
-  if (convention === 'THIRTY_DAY_MONTH') return '30-Day Mo.';
-  if (convention === 'ACTUAL_365') return 'Actual/365';
-  return 'Actual/Actual';
-}
-
-function formatMethod(method: string): string {
-  return method === 'FLAT_SIMPLE' ? 'Flat Simple' : 'Reducing Simple';
-}
 
 function formatEventLabel(type: string): string {
   switch (type) {
@@ -149,6 +82,7 @@ export default function LoanDetailScreen() {
   const summary = id ? getLoanSummary(id) : undefined;
 
   const [rateModalOpen, setRateModalOpen] = useState(false);
+  const [showAccrualSchedule, setShowAccrualSchedule] = useState(false);
 
   // Change Interest Rate
   const [newRate, setNewRate] = useState('');
@@ -244,7 +178,7 @@ export default function LoanDetailScreen() {
     }
   }
 
-  // Build unified audit log: transactions + rate changes + derived monthly accrual rows (newest first)
+  // Build unified audit log: transactions + rate changes + optional monthly accrual rows (newest first)
   const timelineItems: Array<
     | { kind: 'EVENT'; date: string; key: string; event: (typeof events)[number] }
     | {
@@ -270,7 +204,7 @@ export default function LoanDetailScreen() {
       key: event.id,
       event,
     })),
-    ...accrualRows,
+    ...(showAccrualSchedule ? accrualRows : []),
     ...sortedRatePeriods.slice(1).map((curr, idx) => {
       const prev = sortedRatePeriods[idx];
       return {
@@ -290,6 +224,64 @@ export default function LoanDetailScreen() {
       k === 'RATE_CHANGE' ? 0 : k === 'EVENT' ? 1 : 2;
     return rank(a.kind) - rank(b.kind);
   });
+
+  const handleShareStatement = async () => {
+    const monthsText = formatMonthsCompleted(loan.startDate, position.asOfDate);
+    const rateText = activeRate
+      ? formatRatePpm(activeRate.ratePpm, activeRate.ratePeriod)
+      : '0%';
+    const recentPayments = [...events]
+      .filter((e) => e.type === 'REPAYMENT' && !reversedIds.has(e.id))
+      .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))
+      .slice(0, 10)
+      .map((ev) => {
+        const p = ev.allocations
+          .filter((a) => a.component === 'PRINCIPAL')
+          .reduce((s, a) => s + a.amountPaise, 0n);
+        const i = ev.allocations
+          .filter((a) => a.component === 'INTEREST')
+          .reduce((s, a) => s + a.amountPaise, 0n);
+        const tot = p + i;
+        const splitParts: string[] = [];
+        if (i > 0n) splitParts.push(`Int ${formatINR(i)}`);
+        if (p > 0n) splitParts.push(`Prin ${formatINR(p)}`);
+        return `- ${formatPrettyDate(ev.effectiveDate)}: ${formatINR(tot)}${
+          splitParts.length > 0 ? ` (${splitParts.join(' · ')})` : ''
+        }${ev.paymentMethod ? ` [${ev.paymentMethod}]` : ''}`;
+      });
+
+    const lines = [
+      `BaddiVyaapaar Loan Statement`,
+      `Person: ${person.name}`,
+      `Type: ${isLent ? 'Money Lent' : 'Money Borrowed'}${settled ? ' (Settled)' : ''}`,
+      `Start Date: ${formatPrettyDate(loan.startDate)}${monthsText ? ` (${monthsText})` : ''}`,
+      `Interest Rate: ${rateText}`,
+      ``,
+      `Principal Disbursed: ${formatINR(position.principalDisbursedPaise)}`,
+      `Principal Outstanding: ${formatINR(position.principalOutstandingPaise)}`,
+      `Interest Accrued: ${formatINR(position.interestAccruedPaise)}`,
+      `Interest ${isLent ? 'Collected' : 'Paid'}: ${formatINR(position.interestPaidPaise)}`,
+      `Interest Unpaid: ${formatINR(position.interestUnpaidPaise)}`,
+      `Total Outstanding: ${formatINR(position.totalOutstandingPaise)}`,
+      ``,
+      recentPayments.length > 0
+        ? `Recent Payments:\n${recentPayments.join('\n')}`
+        : 'Recent Payments: None yet',
+    ];
+
+    try {
+      await Share.share({
+        title: `${person.name} — Loan Statement`,
+        message: lines.join('\n'),
+      });
+    } catch {
+      showToast({
+        tone: 'error',
+        title: 'Share Failed',
+        subtitle: 'Could not open the share sheet.',
+      });
+    }
+  };
 
   const commitRateChange = async (ratePpm: bigint) => {
     try {
@@ -527,26 +519,79 @@ export default function LoanDetailScreen() {
 
 
 
-      {/* Primary Action — Opens dedicated full-screen Record Payment page */}
+      {/* Primary Actions — Payment + Share Statement */}
       {settled ? (
-        <InlineBanner
-          tone="info"
-          title="Loan Settled"
-          message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
-        />
+        <View style={{ gap: Spacing.sm }}>
+          <InlineBanner
+            tone="info"
+            title="Loan Settled"
+            message="This loan is fully repaid (₹0 outstanding). All financial records and transaction history are preserved."
+          />
+          <Button
+            label="Share Statement"
+            variant="outline"
+            onPress={handleShareStatement}
+          />
+        </View>
       ) : (
-        <Button
-          label={isLent ? 'Receive Payment' : 'Make Payment'}
-          variant={isLent ? 'lent' : 'borrowed'}
-          onPress={() => router.push(`/record-payment?loanId=${encodeURIComponent(loan.id)}`)}
-        />
+        <View style={{ gap: Spacing.sm }}>
+          <Button
+            label={isLent ? 'Receive Payment' : 'Make Payment'}
+            variant={isLent ? 'lent' : 'borrowed'}
+            onPress={() =>
+              router.push(`/record-payment?loanId=${encodeURIComponent(loan.id)}`)
+            }
+          />
+          <Button
+            label="Share Statement"
+            variant="outline"
+            onPress={handleShareStatement}
+          />
+        </View>
       )}
 
-      {/* Recent Transactions (matching clean icon + right-pill timeline layout) */}
-      <SectionHeader
-        title="Recent Transactions"
-        trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
-      />
+      {/* Recent Transactions (unified TransactionRow + collapsible monthly accruals) */}
+      <View style={styles.timelineHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <SectionHeader
+            title="Recent Transactions"
+            trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
+          />
+        </View>
+      </View>
+      {accrualRows.length > 0 ? (
+        <View style={styles.accrualToggleRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showAccrualSchedule }}
+            onPress={() => setShowAccrualSchedule((prev) => !prev)}
+            style={[
+              styles.accrualTogglePill,
+              {
+                backgroundColor: showAccrualSchedule
+                  ? palette.borrowedBg
+                  : palette.surfaceSubtle,
+                borderColor: showAccrualSchedule
+                  ? palette.borrowed
+                  : palette.border,
+              },
+            ]}>
+            <Text
+              style={[
+                styles.accrualToggleText,
+                {
+                  color: showAccrualSchedule
+                    ? palette.borrowed
+                    : palette.textSecondary,
+                },
+              ]}>
+              {showAccrualSchedule
+                ? `Hide Monthly Accruals (${accrualRows.length})`
+                : `Show Monthly Accruals (${accrualRows.length})`}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       <Card padded={false}>
         {timelineItems.length === 0 ? (
           <View style={styles.emptyBox}>
@@ -558,34 +603,18 @@ export default function LoanDetailScreen() {
           timelineItems.map((entry, idx) => {
             if (entry.kind === 'ACCRUAL') {
               return (
-                <View
+                <TransactionRow
                   key={entry.key}
-                  style={[
-                    styles.txRow,
-                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
-                  ]}>
-                  <View style={[styles.txIconCircle, { backgroundColor: palette.borrowedBg }]}>
-                    <Text style={[styles.txIconText, { color: palette.borrowed }]}>◷</Text>
-                  </View>
-                  <View style={styles.txMiddle}>
-                    <Text style={[styles.txTitle, { color: palette.text }]}>
-                      Interest Accrued
-                    </Text>
-                    <Text style={[styles.txSub, { color: palette.textMuted }]}>
-                      {formatPrettyDate(entry.date)} · {ordinalLabel(entry.monthIndex)} Month
-                    </Text>
-                  </View>
-                  <View style={styles.txRight}>
-                    <Text style={[styles.txAmount, { color: palette.borrowed }]}>
-                      {formatINR(entry.amountPaise)}
-                    </Text>
-                    <View style={[styles.txPill, { backgroundColor: palette.borrowedBg }]}>
-                      <Text style={[styles.txPillText, { color: palette.borrowed }]}>
-                        Interest
-                      </Text>
-                    </View>
-                  </View>
-                </View>
+                  iconGlyph="◷"
+                  iconBg={palette.borrowedBg}
+                  iconFg={palette.borrowed}
+                  title="Interest Accrued"
+                  subtitle={`${formatPrettyDate(entry.date)} · ${ordinalLabel(entry.monthIndex)} Month`}
+                  amountText={formatINR(entry.amountPaise)}
+                  amountColor={palette.borrowed}
+                  pillLabel="Interest"
+                  showTopBorder={idx > 0}
+                />
               );
             }
 
@@ -611,37 +640,23 @@ export default function LoanDetailScreen() {
                   : palette.info;
 
               return (
-                <View
+                <TransactionRow
                   key={entry.key}
-                  style={[
-                    styles.txRow,
-                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
-                    { backgroundColor: palette.surfaceSubtle },
-                  ]}>
-                  <View style={[styles.txIconCircle, { backgroundColor: pillBg }]}>
-                    <Text style={[styles.txIconText, { color: pillFg }]}>%</Text>
-                  </View>
-                  <View style={styles.txMiddle}>
-                    <Text style={[styles.txTitle, { color: palette.text }]}>
-                      Rate Changed
-                    </Text>
-                    <Text style={[styles.txSub, { color: palette.textMuted }]}>
-                      {formatPrettyDate(entry.date)}
-                      {deltaText
-                        ? ` · ${isIncrease ? 'Increased' : 'Decreased'} ${deltaText}`
-                        : ''}
-                    </Text>
-                  </View>
-                  <View style={styles.txRight}>
-                    <Text style={[styles.txAmount, { color: pillFg }]}>
-                      {formatRatePpm(entry.fromRatePpm, entry.fromPeriod)} →{' '}
-                      {formatRatePpm(entry.toRatePpm, entry.toPeriod)}
-                    </Text>
-                    <View style={[styles.txPill, { backgroundColor: pillBg }]}>
-                      <Text style={[styles.txPillText, { color: pillFg }]}>Rate</Text>
-                    </View>
-                  </View>
-                </View>
+                  iconGlyph="%"
+                  iconBg={pillBg}
+                  iconFg={pillFg}
+                  title="Rate Changed"
+                  subtitle={`${formatPrettyDate(entry.date)}${
+                    deltaText
+                      ? ` · ${isIncrease ? 'Increased' : 'Decreased'} ${deltaText}`
+                      : ''
+                  }`}
+                  amountText={`${formatRatePpm(entry.fromRatePpm, entry.fromPeriod)} → ${formatRatePpm(entry.toRatePpm, entry.toPeriod)}`}
+                  amountColor={pillFg}
+                  pillLabel="Rate"
+                  subtleBg
+                  showTopBorder={idx > 0}
+                />
               );
             }
 
@@ -703,65 +718,23 @@ export default function LoanDetailScreen() {
                     : '↑';
 
             return (
-              <View
+              <TransactionRow
                 key={ev.id}
-                style={[
-                  styles.txRow,
-                  idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
-                ]}>
-                <View style={[styles.txIconCircle, { backgroundColor: iconBg }]}>
-                  <Text style={[styles.txIconText, { color: iconFg }]}>{iconGlyph}</Text>
-                </View>
-                <View style={styles.txMiddle}>
-                  <Text
-                    style={[
-                      styles.txTitle,
-                      {
-                        color: isReversed ? palette.textMuted : palette.text,
-                        textDecorationLine: isReversed ? 'line-through' : 'none',
-                      },
-                    ]}>
-                    {rowTitle}
-                  </Text>
-                  <Text style={[styles.txSub, { color: palette.textMuted }]}>
-                    {formatPrettyDate(ev.effectiveDate)}
-                    {ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''}
-                    {ev.referenceNo ? ` · ${ev.referenceNo}` : ''}
-                  </Text>
-                  {hasPrincipal && hasInterest && !isReversed ? (
-                    <Text style={styles.txBreakdownLine}>
-                      <Text style={{ color: palette.borrowed, fontWeight: '700' }}>
-                        Interest {formatINR(interestPaise)}
-                      </Text>
-                      <Text style={{ color: palette.textMuted }}> · </Text>
-                      <Text style={{ color: palette.lent, fontWeight: '700' }}>
-                        Principal {formatINR(principalPaise)}
-                      </Text>
-                    </Text>
-                  ) : null}
-                </View>
-                <View style={styles.txRight}>
-                  <Text
-                    style={[
-                      styles.txAmount,
-                      {
-                        color: isReversed
-                          ? palette.textMuted
-                          : hasPrincipal && hasInterest
-                            ? palette.text
-                            : iconFg,
-                        textDecorationLine: isReversed ? 'line-through' : 'none',
-                      },
-                    ]}>
-                    {formatINR(total)}
-                  </Text>
-                  <View style={[styles.txPill, { backgroundColor: iconBg }]}>
-                    <Text style={[styles.txPillText, { color: iconFg }]}>
-                      {categoryLabel}
-                    </Text>
-                  </View>
-                </View>
-              </View>
+                iconGlyph={iconGlyph}
+                iconBg={iconBg}
+                iconFg={iconFg}
+                title={rowTitle}
+                subtitle={`${formatPrettyDate(ev.effectiveDate)}${
+                  ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''
+                }${ev.referenceNo ? ` · ${ev.referenceNo}` : ''}`}
+                amountText={formatINR(total)}
+                amountColor={hasPrincipal && hasInterest ? palette.text : iconFg}
+                pillLabel={categoryLabel}
+                interestPaise={interestPaise}
+                principalPaise={principalPaise}
+                strikethrough={isReversed}
+                showTopBorder={idx > 0}
+              />
             );
           })
         )}
@@ -1062,57 +1035,22 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
     paddingBottom: Spacing.xl,
   },
-  txRow: {
+  timelineHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: 14,
-    gap: 12,
   },
-  txIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
+  accrualToggleRow: {
+    flexDirection: 'row',
+    marginTop: -6,
   },
-  txIconText: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  txMiddle: {
-    flex: 1,
-    gap: 2,
-  },
-  txTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  txSub: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  txBreakdownLine: {
-    fontSize: 11.5,
-    marginTop: 2,
-    fontVariant: ['tabular-nums'],
-  },
-  txRight: {
-    alignItems: 'flex-end',
-    gap: 4,
-  },
-  txAmount: {
-    fontSize: 15,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  txPill: {
+  accrualTogglePill: {
+    borderWidth: 1,
     borderRadius: Radius.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
-  txPillText: {
-    fontSize: 10.5,
+  accrualToggleText: {
+    fontSize: 12,
     fontWeight: '700',
   },
 });

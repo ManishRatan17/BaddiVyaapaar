@@ -13,16 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useColorScheme } from '@/components/useColorScheme';
 import {
   ConfirmDialogModal,
   InlineBanner,
+  PaymentModePills,
   UnsavedChangesSheet,
   usePalette,
   useToast,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
-import { assertNotFutureDate, parseLocalDate } from '@/src/domain/dates';
+import { assertNotFutureDate } from '@/src/domain/dates';
+import { formatPrettyDate } from '@/src/domain/format';
 import { formatINR, percentToRatePpm, rupeesToPaise } from '@/src/domain/money';
 import {
   assertOnOrAfterDate,
@@ -39,30 +40,6 @@ import type {
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
 
-const MONTH_SHORT = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-function formatDisplayDate(isoDate: string): string {
-  try {
-    const { year, month, day } = parseLocalDate(isoDate);
-    return `${String(day).padStart(2, '0')} ${MONTH_SHORT[month - 1]} ${year}`;
-  } catch {
-    return isoDate;
-  }
-}
-
 function formatLiveIndianInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
   if (!cleaned) return '';
@@ -78,24 +55,10 @@ function formatLiveIndianInput(raw: string): string {
   return limitedFrac !== undefined ? `${formatted}.${limitedFrac}` : formatted;
 }
 
-const PAYMENT_MODES: ReadonlyArray<{
-  value: PaymentMethod;
-  label: string;
-  iosIcon: string;
-  androidIcon: string;
-}> = [
-  { value: 'UPI', label: 'UPI', iosIcon: 'bolt.fill', androidIcon: 'bolt' },
-  { value: 'CASH', label: 'Cash', iosIcon: 'banknote', androidIcon: 'payments' },
-  { value: 'BANK', label: 'Bank', iosIcon: 'building.columns', androidIcon: 'account_balance' },
-  { value: 'CHEQUE', label: 'Cheque', iosIcon: 'doc.text', androidIcon: 'receipt_long' },
-];
-
 export default function AddLoanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ direction?: string; personId?: string }>();
-  const scheme = useColorScheme();
   const palette = usePalette();
-  const isDark = scheme === 'dark';
   const { people, isOnline, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
@@ -146,10 +109,10 @@ export default function AddLoanScreen() {
   const accent = direction === 'LENT' ? palette.tint : palette.borrowed;
   const accentSoft = direction === 'LENT' ? palette.tintSoft : palette.borrowedBg;
 
-  const surfaceBg = isDark ? '#0B0F14' : palette.background;
-  const cardBg = isDark ? '#141920' : palette.card;
-  const subtleBg = isDark ? '#1B222C' : palette.surfaceSubtle;
-  const borderColor = isDark ? '#26303D' : palette.border;
+  const surfaceBg = palette.background;
+  const cardBg = palette.card;
+  const subtleBg = palette.surfaceSubtle;
+  const borderColor = palette.border;
   const primaryNextBg = palette.text;
   const primaryNextFg = '#FFFFFF';
   const saveCtaBg = direction === 'LENT' ? palette.lent : palette.borrowed;
@@ -394,7 +357,7 @@ export default function AddLoanScreen() {
                     value={amountRaw}
                     onChangeText={(txt) => setAmountRaw(formatLiveIndianInput(txt))}
                     placeholder="50,000"
-                    placeholderTextColor={isDark ? '#374151' : '#CBD5E1'}
+                    placeholderTextColor="#CBD5E1"
                     keyboardType="decimal-pad"
                     style={[styles.amountInput, { color: palette.text }]}
                   />
@@ -488,7 +451,7 @@ export default function AddLoanScreen() {
                       Disbursement Date
                     </Text>
                     <Text style={[styles.selectorValue, { color: palette.text }]}>
-                      {formatDisplayDate(startDate)}
+                      {formatPrettyDate(startDate)}
                     </Text>
                   </View>
                   <SymbolView
@@ -615,58 +578,16 @@ export default function AddLoanScreen() {
                 Simple interest accrues daily on unpaid principal using the actual days in each month. Payments clear accrued interest first.
               </Text>
 
-              {/* Payment Mode with Icons (Matching Mockup 3) */}
+              {/* Payment Mode with Icons */}
               <Text style={[styles.sectionLabel, { color: palette.text, marginTop: 10 }]}>
                 Payment Mode
               </Text>
-              <View style={styles.paymentModeRow}>
-                {PAYMENT_MODES.map((mode) => {
-                  const active = paymentMethod === mode.value;
-                  const activeBorder = direction === 'LENT' ? '#10B981' : '#F59E0B';
-                  const activeFill =
-                    direction === 'LENT'
-                      ? isDark
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : '#E6F4F0'
-                      : isDark
-                        ? 'rgba(245, 158, 11, 0.14)'
-                        : '#FEF3E2';
-                  return (
-                    <Pressable
-                      key={mode.value}
-                      onPress={() => setPaymentMethod(mode.value)}
-                      style={[
-                        styles.modePill,
-                        {
-                          backgroundColor: active ? activeFill : cardBg,
-                          borderColor: active ? activeBorder : borderColor,
-                        },
-                        active && isDark && styles.modePillGlow,
-                      ]}>
-                      <SymbolView
-                        name={{
-                          ios: mode.iosIcon as any,
-                          android: mode.androidIcon as any,
-                          web: mode.androidIcon as any,
-                        }}
-                        tintColor={active ? activeBorder : palette.textMuted}
-                        size={15}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.modePillText,
-                          {
-                            color: active ? palette.text : palette.textMuted,
-                            fontWeight: active ? '700' : '600',
-                          },
-                        ]}>
-                        {mode.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <PaymentModePills
+                value={paymentMethod}
+                onChange={setPaymentMethod}
+                accentColor={direction === 'LENT' ? '#10B981' : '#F59E0B'}
+                activeBackground={direction === 'LENT' ? '#E6F4F0' : '#FEF3E2'}
+              />
 
               {/* Optional UTR / Reference */}
               <View style={[styles.utrBox, { backgroundColor: cardBg, borderColor }]}>
@@ -699,7 +620,7 @@ export default function AddLoanScreen() {
                         { color: maturityDate.trim() ? palette.text : palette.textMuted },
                       ]}>
                       {maturityDate.trim()
-                        ? formatDisplayDate(maturityDate.trim())
+                        ? formatPrettyDate(maturityDate.trim())
                         : 'Not set'}
                     </Text>
                   </View>
