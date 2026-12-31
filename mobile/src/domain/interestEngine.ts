@@ -74,13 +74,16 @@ function computeScaledInterestForSlice(
   if (principalPaise <= 0n || rate.ratePpm <= 0n) return 0n;
   const totalDays = daysBetween(fromDate, toDate);
   if (totalDays <= 0) return 0n;
-  if (terms.calendarMonthProration && rate.ratePeriod==='MONTHLY') {
+  if (terms.calendarMonthProration && (rate.ratePeriod === 'MONTHLY' || rate.ratePeriod === 'ANNUAL')) {
     const elapsed=(date:string)=>{
       const {year,month,day}=parseLocalDate(date);
       return BigInt(year*12+month)*377580n+BigInt(day-1)*(377580n/BigInt(daysInMonth(year,month)));
     };
-    return principalPaise*rate.ratePpm*(elapsed(toDate)-elapsed(fromDate))*
-      (PRECISION_SCALE/(377580n*RATE_DENOMINATOR));
+    const periodScale =
+      rate.ratePeriod === 'MONTHLY'
+        ? PRECISION_SCALE / (377580n * RATE_DENOMINATOR)
+        : PRECISION_SCALE / (12n * 377580n * RATE_DENOMINATOR);
+    return principalPaise*rate.ratePpm*(elapsed(toDate)-elapsed(fromDate))*periodScale;
   }
 
   if (terms.dayCountConvention === 'THIRTY_DAY_MONTH') {

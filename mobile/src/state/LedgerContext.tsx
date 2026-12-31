@@ -42,6 +42,7 @@ import {
   assertOnOrAfterDate,
   validateIndianPhone,
   validateInterestRate,
+  validateRatePeriodChange,
 } from '@/src/domain/validations';
 import type {
   DayCountConvention,
@@ -639,15 +640,28 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       if (!summary) {
         throw new Error('Loan not found. Please refresh and try again.');
       }
-      assertOnOrAfterDate(
-        params.effectiveFrom,
-        summary.loan.startDate,
-        'Rate change date',
-        'loan start date'
-      );
-      const rateCheck = validateInterestRate(params.ratePpm, params.ratePeriod);
-      if (!rateCheck.ok) {
-        throw new Error(rateCheck.error);
+      const check = validateRatePeriodChange({
+        terms: {
+          id: summary.loan.id,
+          direction: summary.loan.direction,
+          currency: summary.loan.currency,
+          agreedPrincipalPaise: summary.loan.agreedPrincipalPaise,
+          interestMethod: summary.loan.interestMethod,
+          dayCountConvention: summary.loan.dayCountConvention,
+          calendarMonthProration: summary.loan.calendarMonthProration,
+          includeStartDate: summary.loan.includeStartDate,
+          ratePeriods: summary.ratePeriods,
+        },
+        startDate: summary.loan.startDate,
+        status: summary.loan.status,
+        events: summary.events,
+        effectiveFrom: params.effectiveFrom,
+        ratePpm: params.ratePpm,
+        ratePeriod: params.ratePeriod,
+        asOfDate: getTodayLocalDate(),
+      });
+      if (!check.ok) {
+        throw new Error(check.error);
       }
       try {
         await client.addRatePeriod(

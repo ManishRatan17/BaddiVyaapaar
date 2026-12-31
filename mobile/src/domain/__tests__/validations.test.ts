@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { percentToRatePpm, rupeesToPaise } from '../money.ts';
-import type { LedgerEvent } from '../types.ts';
+import type { LedgerEvent, LoanTerms } from '../types.ts';
 import {
   assertOnOrAfterDate,
   canDeletePerson,
@@ -11,6 +11,7 @@ import {
   isLargeAmount,
   validateIndianPhone,
   validateInterestRate,
+  validateRatePeriodChange,
 } from '../validations.ts';
 
 describe('app-wide validations', () => {
@@ -106,5 +107,126 @@ describe('app-wide validations', () => {
       },
     ]);
     assert.equal(allowed.ok, true);
+  });
+
+  it('BUG-02 & BUG-04: validateRatePeriodChange blocks invalid, duplicate, closed, and backdated rate changes', () => {
+    const terms: LoanTerms = {
+      id: 'loan-rate-test',
+      direction: 'LENT',
+      currency: 'INR',
+      agreedPrincipalPaise: rupeesToPaise('10000'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'ACTUAL_ACTUAL',
+      calendarMonthProration: true,
+      includeStartDate: true,
+      ratePeriods: [
+        { effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('2'), ratePeriod: 'MONTHLY' },
+      ],
+    };
+    const events: LedgerEvent[] = [
+      {
+        id: 'ev-disb',
+        type: 'DISBURSEMENT',
+        effectiveDate: '2026-01-01',
+        allocations: [
+          { loanId: 'loan-rate-test', component: 'PRINCIPAL', amountPaise: rupeesToPaise('10000') },
+        ],
+      },
+      {
+        id: 'ev-pay',
+        type: 'REPAYMENT',
+        effectiveDate: '2026-02-01',
+        allocations: [
+          { loanId: 'loan-rate-test', component: 'INTEREST', amountPaise: rupeesToPaise('200') },
+        ],
+      },
+    ];
+
+    // Closed loan blocked
+    assert.equal(
+      validateRatePeriodChange({
+        terms,
+        startDate: '2026-01-01',
+        status: 'SETTLED',
+        events,
+        effectiveFrom: '2026-03-01',
+        ratePpm: percentToRatePpm('1'),
+        ratePeriod: 'MONTHLY',
+        asOfDate: '2026-04-01',
+      }).ok,
+      false
+    );
+
+    // Date before startDate blocked
+    assert.equal(
+      validateRatePeriodChange({
+        terms,
+        startDate: '2026-01-01',
+        status: 'ACTIVE',
+        events,
+        effectiveFrom: '2025-12-15',
+        ratePpm: percentToRatePpm('1'),
+        ratePeriod: 'MONTHLY',
+        asOfDate: '2026-04-01',
+      }).ok,
+      false
+    );
+
+    // Rate > 100% blocked
+    assert.equal(
+      validateRatePeriodChange({
+        terms,
+        startDate: '2026-01-01',
+        status: 'ACTIVE',
+        events,
+        effectiveFrom: '2026-03-01',
+        ratePpm: 1_000_001n,
+        ratePeriod: 'ANNUAL',
+        asOfDate: '2026-04-01',
+      }).ok,
+      false
+    );
+
+    // Duplicate effective date blocked
+    assert.equal(
+      validateRatePeriodChange({
+        terms,
+        startDate: '2026-01-01',
+        status: 'ACTIVE',
+        events,
+        effectiveFrom: '2026-01-01',
+        ratePpm: percentToRatePpm('3'),
+        ratePeriod: 'MONTHLY',
+        asOfDate: '2026-04-01',
+      }).ok,
+      false
+    );
+
+    // Backdated before existing repayment (2026-02-01) blocked
+    const backdated = validateRatePeriodChange({
+      terms,
+      startDate: '2026-01-01',
+      status: 'ACTIVE',
+      events,
+      effectiveFrom: '2026-01-15',
+      ratePpm: 0n,
+      ratePeriod: 'MONTHLY',
+      asOfDate: '2026-04-01',
+    });
+    assert.equal(backdated.ok, false);
+    if (!backdated.ok) assert.match(backdated.error, /payments already exist/i);
+
+    // Effective ON the latest repayment date (2026-02-01) with ANNUAL rate is allowed and valid
+    const validAnnual = validateRatePeriodChange({
+      terms,
+      startDate: '2026-01-01',
+      status: 'ACTIVE',
+      events,
+      effectiveFrom: '2026-02-01',
+      ratePpm: percentToRatePpm('12'),
+      ratePeriod: 'ANNUAL',
+      asOfDate: '2026-04-01',
+    });
+    assert.equal(validAnnual.ok, true);
   });
 });

@@ -486,4 +486,58 @@ describe('interest engine — Section 11 critical test cases', () => {
     assert.equal(month4.interestUnpaidPaise, rupeesToPaise('900'));
     assert.equal(month4.totalOutstandingPaise, rupeesToPaise('9900'));
   });
+
+  it('BUG-01: calendarMonthProration supports ANNUAL and MONTHLY rates identically', () => {
+    const baseTerms: Omit<LoanTerms, 'ratePeriods'> = {
+      id: 'bug01-loan',
+      direction: 'LENT',
+      currency: 'INR',
+      agreedPrincipalPaise: rupeesToPaise('10000'),
+      interestMethod: 'REDUCING_SIMPLE',
+      dayCountConvention: 'ACTUAL_ACTUAL',
+      calendarMonthProration: true,
+      includeStartDate: true,
+    };
+    const disb: LedgerEvent = {
+      id: 'disb-bug01',
+      type: 'DISBURSEMENT',
+      effectiveDate: '2026-01-01',
+      allocations: [
+        { loanId: 'bug01-loan', component: 'PRINCIPAL', amountPaise: rupeesToPaise('10000') },
+      ],
+    };
+
+    const monthly2 = computeLoanPosition(
+      {
+        ...baseTerms,
+        ratePeriods: [{ effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('2'), ratePeriod: 'MONTHLY' }],
+      },
+      [disb],
+      '2026-04-01'
+    );
+    const annual24 = computeLoanPosition(
+      {
+        ...baseTerms,
+        ratePeriods: [{ effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('24'), ratePeriod: 'ANNUAL' }],
+      },
+      [disb],
+      '2026-04-01'
+    );
+    assert.equal(monthly2.interestAccruedPaise, rupeesToPaise('600'));
+    assert.equal(annual24.interestAccruedPaise, monthly2.interestAccruedPaise);
+
+    // Switching from 2%/mo to 12%/yr (1%/mo) on 2026-03-01 -> ₹400 + ₹100 = ₹500
+    const switched = computeLoanPosition(
+      {
+        ...baseTerms,
+        ratePeriods: [
+          { effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('2'), ratePeriod: 'MONTHLY' },
+          { effectiveFrom: '2026-03-01', ratePpm: percentToRatePpm('12'), ratePeriod: 'ANNUAL' },
+        ],
+      },
+      [disb],
+      '2026-04-01'
+    );
+    assert.equal(switched.interestAccruedPaise, rupeesToPaise('500'));
+  });
 });

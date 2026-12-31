@@ -36,10 +36,7 @@ import {
 } from '@/src/domain/format';
 import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
-import {
-  assertOnOrAfterDate,
-  validateInterestRate,
-} from '@/src/domain/validations';
+import { validateRatePeriodChange } from '@/src/domain/validations';
 import type { RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
@@ -110,7 +107,10 @@ export default function LoanDetailScreen() {
   const settled = isLoanSettled(loan.status, position);
   const accent = isLent ? palette.lent : palette.borrowed;
   const accentBg = isLent ? palette.lentBg : palette.borrowedBg;
-  const activeRate = ratePeriods[ratePeriods.length - 1];
+  const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
+    a.effectiveFrom.localeCompare(b.effectiveFrom)
+  );
+  const activeRate = sortedRatePeriods[sortedRatePeriods.length - 1];
 
   const reversedIds = new Set(
     events
@@ -127,10 +127,6 @@ export default function LoanDetailScreen() {
       )
       : 0;
 
-  // Build unified audit log: transactions + interest rate changes (newest first)
-  const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
-    a.effectiveFrom.localeCompare(b.effectiveFrom)
-  );
   // Build unified audit log: transactions + rate changes (newest first)
   const timelineItems: Array<
     | { kind: 'EVENT'; date: string; key: string; event: (typeof events)[number] }
@@ -259,29 +255,39 @@ export default function LoanDetailScreen() {
   const handleChangeRate = async () => {
     try {
       parseLocalDate(newRateDate);
-      assertOnOrAfterDate(newRateDate, loan.startDate, 'Rate change date', 'loan start date');
-      if (ratePeriods.some((rp) => rp.effectiveFrom === newRateDate)) {
-        showToast({
-          tone: 'warning',
-          title: 'Duplicate Date',
-          subtitle: `A rate period already exists on ${newRateDate}.`,
-        });
-        return;
-      }
       const ratePpm = percentToRatePpm(newRate);
-      const rateCheck = validateInterestRate(ratePpm, newRatePeriod);
-      if (!rateCheck.ok) {
+      const check = validateRatePeriodChange({
+        terms: {
+          id: loan.id,
+          direction: loan.direction,
+          currency: loan.currency,
+          agreedPrincipalPaise: loan.agreedPrincipalPaise,
+          interestMethod: loan.interestMethod,
+          dayCountConvention: loan.dayCountConvention,
+          calendarMonthProration: loan.calendarMonthProration,
+          includeStartDate: loan.includeStartDate,
+          ratePeriods,
+        },
+        startDate: loan.startDate,
+        status: loan.status,
+        events,
+        effectiveFrom: newRateDate,
+        ratePpm,
+        ratePeriod: newRatePeriod,
+        asOfDate: position.asOfDate,
+      });
+      if (!check.ok) {
         showToast({
           tone: 'error',
-          title: 'Invalid Rate',
-          subtitle: rateCheck.error,
+          title: 'Cannot Change Rate',
+          subtitle: check.error,
         });
         return;
       }
-      if (rateCheck.warning) {
+      if (check.warning) {
         setPendingConfirm({
           title: 'Please Double-Check',
-          message: rateCheck.warning,
+          message: check.warning,
           confirmLabel: 'Confirm & Apply',
           onConfirm: () => commitRateChange(ratePpm),
         });
