@@ -130,6 +130,7 @@ type Portfolio = {
     >
   >;
   reports: Record<string, LedgerReportSummary>;
+  invalidLoans?: Array<{ loanId: string; code: string }>;
 };
 
 interface LedgerContextValue {
@@ -459,21 +460,46 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, [apiClient, isWebFallback, refreshFromServer]);
 
-  // 3. Reconnect polling: while offline, probe /health and auto-refresh once back online
+  // 3. Reconnect polling with progressive backoff (PERF-10 / PERF-11):
+  // 15s while healthy, backing off 30s -> 60s -> 120s max on consecutive offline failures.
   useEffect(() => {
     if (!apiClient || isWebFallback) return;
-    const timer = setInterval(async () => {
-      if (!executorRef.current || AppState.currentState !== 'active' || refreshInFlightRef.current)
-        return;
-      try {
-        const head = await apiClient.freshness();
-        if (connectionStatus !== 'online' || currentSnapshot.current !== head.snapshot)
-          await refreshFromServer();
-      } catch {
-        setConnectionStatus('offline');
-      }
-    }, RECONNECT_POLL_MS);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
+
+    const schedule = () => {
+      if (cancelled) return;
+      const delay = Math.min(RECONNECT_POLL_MS * 2 ** failures, 120_000);
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        if (
+          !executorRef.current ||
+          AppState.currentState !== 'active' ||
+          refreshInFlightRef.current
+        ) {
+          schedule();
+          return;
+        }
+        try {
+          const head = await apiClient.freshness();
+          failures = 0;
+          if (connectionStatus !== 'online' || currentSnapshot.current !== head.snapshot) {
+            await refreshFromServer();
+          }
+        } catch {
+          failures = Math.min(failures + 1, 3);
+          setConnectionStatus('offline');
+        }
+        schedule();
+      }, delay);
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [apiClient, isWebFallback, connectionStatus, refreshFromServer]);
 
   const assertOnlineWrite = useCallback((): LedgerApiClient => {

@@ -40,8 +40,9 @@ export function CloudStatusBanner() {
 
   const showOfflineOrStale = !isOnline || isStale || Boolean(syncError);
   const showLegacy = legacyPendingCount > 0;
+  const invalidCount = portfolio?.invalidLoans?.length ?? 0;
 
-  if (!showOfflineOrStale && !isSyncing && !showLegacy) {
+  if (!showOfflineOrStale && !isSyncing && !showLegacy && invalidCount === 0) {
     return null;
   }
 
@@ -92,6 +93,28 @@ export function CloudStatusBanner() {
               <Text style={[styles.retryText, { color: palette.text }]}>Retry</Text>
             </Pressable>
           ) : null}
+        </View>
+      ) : null}
+
+      {invalidCount > 0 ? (
+        <View
+          accessibilityRole="alert"
+          style={[
+            styles.banner,
+            {
+              backgroundColor: palette.borrowedBg,
+              borderColor: palette.borrowed,
+            },
+          ]}
+        >
+          <View style={styles.textCol}>
+            <Text style={[styles.title, { color: palette.borrowed }]}>
+              {invalidCount} {invalidCount === 1 ? 'Loan Needs' : 'Loans Need'} Review
+            </Text>
+            <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
+              Excluded from portfolio totals so healthy records remain available.
+            </Text>
+          </View>
         </View>
       ) : null}
 
