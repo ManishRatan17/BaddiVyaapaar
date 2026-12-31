@@ -751,11 +751,16 @@ export default function HomeDashboardScreen() {
 
                   <View style={styles.personAmounts}>
                     <Text style={[styles.personTotal, { color: rowAccent }]}>
-                      {formatINR(item.position.totalOutstandingPaise)}
+                      {interestDueOnly
+                        ? formatINR(item.position.interestUnpaidPaise)
+                        : formatINR(item.position.totalOutstandingPaise)}
                     </Text>
                     <Text style={[styles.personBreakdown, { color: palette.textMuted }]}>
-                      {formatINR(item.position.principalOutstandingPaise)} +{' '}
-                      {formatINR(item.position.interestUnpaidPaise)} int.
+                      {interestDueOnly
+                        ? 'Due interest'
+                        : `${formatINR(item.position.principalOutstandingPaise)} + ${formatINR(
+                            item.position.interestUnpaidPaise
+                          )} int.`}
                     </Text>
                   </View>
                 </Pressable>
