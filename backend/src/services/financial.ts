@@ -12,7 +12,7 @@ const text = z.string().trim().max(2000).optional();
 const payment = z
   .object({
     accountId: id.optional(),
-    paymentMethod: z.enum(['CASH','BANK','UPI','CHEQUE']).optional(),
+    paymentMethod: z.enum(['CASH', 'BANK', 'UPI', 'CHEQUE']).optional(),
     effectiveDate: day,
     amountPaise: amount,
     referenceNo: id.optional(),
@@ -34,7 +34,16 @@ const inputs = {
   loans: payment.extend({
     personId: id,
     direction: z.enum(['LENT', 'BORROWED']),
-    monthlyRatePpm: z.string().regex(/^(0|[1-9][0-9]{0,17})$/),
+    monthlyRatePpm: z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,17})$/)
+      .optional(),
+    ratePpm: z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,6})$/)
+      .refine((v) => BigInt(v) <= 1000000n)
+      .optional(),
+    ratePeriod: z.enum(['MONTHLY', 'ANNUAL']).optional(),
     maturityDate: day.nullish(),
   }),
   repayments: payment.extend({
@@ -57,7 +66,9 @@ export async function write(
   const input = inputs[action].parse(raw);
   const fingerprint = digest(JSON.stringify([action, loanId, input]));
   const receipt = 'api:' + digest(key);
-  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [JSON.stringify([owner, key])]);
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    JSON.stringify([owner, key]),
+  ]);
   const prior = (
     await db.query('SELECT metadata_json FROM audit_events WHERE owner_id=$1 AND id=$2', [
       owner,
@@ -82,7 +93,7 @@ export async function write(
   } else {
     if (input.effectiveDate > today) throw new LedgerError('FUTURE_DATE', 400);
     const type = input.paymentMethod === 'CHEQUE' ? 'BANK' : input.paymentMethod;
-    if (!type && !input.accountId) throw new LedgerError('PAYMENT_METHOD_REQUIRED',400);
+    if (!type && !input.accountId) throw new LedgerError('PAYMENT_METHOD_REQUIRED', 400);
     const account = (
       await db.query(
         `SELECT id,account_type FROM accounts WHERE owner_id=$1
@@ -91,15 +102,23 @@ export async function write(
         [owner, input.accountId, type],
       )
     ).rows[0];
-    if (!account || account.account_type === 'WALLET') throw new LedgerError('INVALID_ACCOUNT', 400);
-    if(type && type!==account.account_type)throw new LedgerError('PAYMENT_ACCOUNT_MISMATCH',400);
-    const method=input.paymentMethod??account.account_type;
+    if (!account || account.account_type === 'WALLET')
+      throw new LedgerError('INVALID_ACCOUNT', 400);
+    if (type && type !== account.account_type)
+      throw new LedgerError('PAYMENT_ACCOUNT_MISMATCH', 400);
+    const method = input.paymentMethod ?? account.account_type;
     const opening = 'personId' in input;
     const event = opening ? randomUUID() : input.paymentId;
     const target = opening ? entity : loanId!;
     const amount = BigInt(input.amountPaise);
     let split = { principalPaise: input.amountPaise, interestPaise: '0' };
     if (opening) {
+      if (
+        input.monthlyRatePpm !== undefined
+          ? input.ratePpm !== undefined || input.ratePeriod !== undefined
+          : input.ratePpm === undefined || input.ratePeriod === undefined
+      )
+        throw new LedgerError('INVALID_RATE', 400);
       if (input.maturityDate && input.maturityDate < input.effectiveDate)
         throw new LedgerError('INVALID_MATURITY', 400);
       const person = await db.query(
@@ -125,20 +144,20 @@ export async function write(
       );
       await db.query(
         `INSERT INTO loan_rate_periods(owner_id,id,loan_id,effective_from,rate_ppm,rate_period,created_at_utc)
-        VALUES($1,$2,$3,$4,$5,'MONTHLY',now())`,
-        [owner, randomUUID(), target, input.effectiveDate, input.monthlyRatePpm],
+        VALUES($1,$2,$3,$4,$5,$6,now())`,
+        [
+          owner,
+          randomUUID(),
+          target,
+          input.effectiveDate,
+          input.monthlyRatePpm ?? input.ratePpm,
+          input.ratePeriod ?? 'MONTHLY',
+        ],
       );
     } else {
       const loan = await lockLoan(db, owner, target);
-      if (String(input.expectedVersion) !== loan.version) throw new LedgerError('VERSION_CONFLICT');
-      if (loan.status !== 'ACTIVE') throw new LedgerError('LOAN_CLOSED');
-      if (
-        input.effectiveDate < loan.start_date ||
-        loan.movements.some((e: { date: string }) => e.date > input.effectiveDate)
-      )
-        throw new LedgerError('BACKDATED_PAYMENT');
-      const due = balance(loan, input.effectiveDate);
-      split = allocate(due, amount);
+      const { due, split: allocation } = paymentQuote(loan, input, today);
+      split = allocation;
       const status = amount === BigInt(due.totalDuePaise) ? 'SETTLED' : 'ACTIVE';
       const updated = await db.query(
         `UPDATE loans SET version=version+1,updated_at_utc=now(),status=$3
@@ -196,4 +215,29 @@ export async function write(
     [owner, receipt, action, result.id, { fingerprint, result }],
   );
   return result;
+}
+
+export const previewBody = inputs.repayments.pick({
+  expectedVersion: true,
+  effectiveDate: true,
+  amountPaise: true,
+});
+export function paymentQuote(
+  loan: import('pg').QueryResultRow,
+  input: z.infer<typeof previewBody>,
+  today: string,
+) {
+  if (input.effectiveDate > today) throw new LedgerError('FUTURE_DATE', 400);
+  const amount = BigInt(input.amountPaise);
+  if (String(input.expectedVersion) !== loan.version) throw new LedgerError('VERSION_CONFLICT');
+  if (loan.status !== 'ACTIVE') throw new LedgerError('LOAN_CLOSED');
+  if (
+    input.effectiveDate < loan.start_date ||
+    loan.movements.some((e: { date: string }) => e.date > input.effectiveDate)
+  )
+    throw new LedgerError('BACKDATED_PAYMENT');
+  const due = balance(loan, input.effectiveDate);
+  const split = allocate(due, amount);
+
+  return { due, split };
 }

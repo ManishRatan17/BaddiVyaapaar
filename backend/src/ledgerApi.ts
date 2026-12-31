@@ -1,9 +1,11 @@
+import { portfolio } from './services/portfolio.ts';
+import { loans } from './services/reads.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z, ZodError } from 'zod';
 import { LedgerError } from './services/interest.ts';
-import { write, type Write } from './services/financial.ts';
+import { paymentQuote, previewBody, write, type Write } from './services/financial.ts';
 import { balance, read, listQuery, id, day, lockLoan, type Resource } from './services/reads.ts';
 import { changes, freshness } from './services/changes.ts';
 import { reconcile } from './services/reconciliation.ts';
@@ -56,7 +58,11 @@ export function registerLedger(
     } catch (error) {
       // A lost COMMIT acknowledgement is ambiguous. Never run a second
       // payment automatically or put a possibly desynchronized socket back.
-      if (committing || discard || (error instanceof Error && error.message === 'Query read timeout')) {
+      if (
+        committing ||
+        discard ||
+        (error instanceof Error && error.message === 'Query read timeout')
+      ) {
         discard = true;
         throw new LedgerError('DATABASE_UNAVAILABLE', 503);
       }
@@ -92,7 +98,55 @@ export function registerLedger(
       api.addHook('onRequest', async (_req, reply) => {
         reply.header('Cache-Control', 'no-store');
       });
-      api.get('/changes', (req) => run(req, (db, owner, today) => changes(db, owner, req.query, today)));
+      api.get('/submission', (req) =>
+        run(req, async (db, owner) => {
+          const key = id.parse(req.headers['idempotency-key']);
+          const receipt = 'api:' + createHash('sha256').update(key).digest('hex');
+          const result = await db.query(
+            'SELECT metadata_json FROM audit_events WHERE owner_id=$1 AND id=$2',
+            [owner, receipt],
+          );
+          return { result: result.rows[0]?.metadata_json?.result ?? null };
+        }),
+      );
+      api.get('/portfolio', (req) =>
+        run(req, async (db, owner, today) => {
+          const { snapshot, since } = z
+            .object({ snapshot: id, since: id.optional() })
+            .strict()
+            .parse(req.query);
+          if (snapshot !== (await freshness(db, owner, today)).snapshot)
+            throw new LedgerError('SNAPSHOT_CHANGED');
+          const rows = await db.query(loans + ' AND l.start_date<=$2', [owner, today]);
+          const view = portfolio(rows.rows, today);
+          let base: string | undefined;
+          if (since?.startsWith(today + '.')) {
+            const feed = await changes(db, owner, { cursor: since.slice(11) }, today);
+            if (!feed.hasMore && feed.items.every((item) => item.operation === 'upsert')) {
+              const affected = new Set<string>();
+              for (const item of feed.items) {
+                if (item.resource === 'loans') affected.add(item.entityId);
+                if (item.payload.loan_id) affected.add(item.payload.loan_id);
+              }
+              const persons = new Set(
+                rows.rows.filter((r) => affected.has(r.id)).map((r) => r.person_id),
+              );
+              for (const id of Object.keys(view.positions))
+                if (!affected.has(id)) delete view.positions[id];
+              for (const id of Object.keys(view.people))
+                if (!persons.has(id)) delete view.people[id];
+              for (const entries of Object.values(view.activity) as Record<string, unknown>[]) {
+                for (const id of Object.keys(entries)) if (!affected.has(id)) delete entries[id];
+              }
+              base = since;
+            }
+          }
+          return { snapshot, base, ...view, accounts: await reconcile(db, owner) };
+        }),
+      );
+      api.get('/changes', (req) =>
+        run(req, (db, owner, today) => changes(db, owner, req.query, today)),
+      );
       api.get('/freshness', (req) => run(req, (db, owner, today) => freshness(db, owner, today)));
       api.get('/reports/accounts', (req) =>
         run(req, async (db, owner, today) => {
@@ -102,9 +156,17 @@ export function registerLedger(
           return reconcile(db, owner);
         }),
       );
-      for (const resource of ['people', 'accounts', 'loans', 'transactions', 'reports'] as Resource[]) {
+      for (const resource of [
+        'people',
+        'accounts',
+        'loans',
+        'transactions',
+        'reports',
+      ] as Resource[]) {
         api.get('/' + resource, (req) =>
-          run(req, (db, owner, today) => read(db, owner, resource, listQuery.parse(req.query), today)),
+          run(req, (db, owner, today) =>
+            read(db, owner, resource, listQuery.parse(req.query), today),
+          ),
         );
         if (resource !== 'reports')
           api.get<{ Params: { id: string } }>('/' + resource + '/:id', (req) =>
@@ -130,9 +192,22 @@ export function registerLedger(
           return reply.code(201).send(result);
         });
       }
+      api.post<{ Params: { id: string } }>('/loans/:id/repayments/preview', (req) =>
+        run(req, async (db, owner, today) => {
+          const input = previewBody.parse(req.body);
+          const loan = await lockLoan(db, owner, id.parse(req.params.id));
+          const { due, split } = paymentQuote(loan, input, today);
+          return {
+            ...split,
+            version: loan.version,
+            remainingPaise: String(BigInt(due.totalDuePaise) - BigInt(input.amountPaise)),
+          };
+        }),
+      );
       const MAX_RATE_PPM = 1_000_000n;
       const ratePeriodBody = z
         .object({
+          expectedVersion: previewBody.shape.expectedVersion,
           effectiveFrom: day,
           ratePpm: z
             .string()
@@ -155,31 +230,38 @@ export function registerLedger(
             JSON.stringify([owner, key]),
           ]);
           const prior = (
-            await db.query(
-              'SELECT metadata_json FROM audit_events WHERE owner_id=$1 AND id=$2',
-              [owner, receipt]
-            )
+            await db.query('SELECT metadata_json FROM audit_events WHERE owner_id=$1 AND id=$2', [
+              owner,
+              receipt,
+            ])
           ).rows[0]?.metadata_json;
           if (prior) {
             if (prior.fingerprint !== fingerprint) throw new LedgerError('IDEMPOTENCY_CONFLICT');
             return prior.result;
           }
           const loan = await lockLoan(db, owner, loanId);
+          if (loan.version !== input.expectedVersion) throw new LedgerError('VERSION_CONFLICT');
           if (loan.status !== 'ACTIVE') throw new LedgerError('LOAN_CLOSED');
           if (input.effectiveFrom < loan.start_date) {
             throw new LedgerError('INVALID_RATE_DATE', 400);
           }
-          const existingRates: Array<{ date: string; ppm: string; period: string }> =
-            Array.isArray(loan.rates) ? loan.rates : [];
+          const existingRates: Array<{ date: string; ppm: string; period: string }> = Array.isArray(
+            loan.rates,
+          )
+            ? loan.rates
+            : [];
           if (existingRates.some((r) => r.date === input.effectiveFrom)) {
             throw new LedgerError('DUPLICATE_RATE_PERIOD', 409);
           }
-          const movements: Array<{ date: string; kind: string; component: string; amount: string }> =
-            Array.isArray(loan.movements) ? loan.movements : [];
+          const movements: Array<{
+            date: string;
+            kind: string;
+            component: string;
+            amount: string;
+          }> = Array.isArray(loan.movements) ? loan.movements : [];
           const hasPaymentAfter = movements.some(
             (m) =>
-              ['REPAYMENT', 'WAIVER', 'WRITE_OFF'].includes(m.kind) &&
-              m.date > input.effectiveFrom
+              ['REPAYMENT', 'WAIVER', 'WRITE_OFF'].includes(m.kind) && m.date > input.effectiveFrom,
           );
           if (hasPaymentAfter) {
             throw new LedgerError('BACKDATED_RATE_CHANGE', 409);
@@ -214,12 +296,12 @@ export function registerLedger(
               input.ratePpm,
               input.ratePeriod,
               input.reason ?? null,
-            ]
+            ],
           );
           const updated = await db.query(
             `UPDATE loans SET version=version+1, updated_at_utc=now()
              WHERE owner_id=$1 AND id=$2 RETURNING version`,
-            [owner, loanId]
+            [owner, loanId],
           );
           const payload = {
             id: ratePeriodId,
@@ -232,7 +314,7 @@ export function registerLedger(
           await db.query(
             `INSERT INTO audit_events(owner_id,id,actor,action,entity_type,entity_id,metadata_json)
              VALUES($1,$2,$1,'CREATE','rate_period',$3,$4)`,
-            [owner, receipt, ratePeriodId, { fingerprint, result: payload }]
+            [owner, receipt, ratePeriodId, { fingerprint, result: payload }],
           );
           return payload;
         });

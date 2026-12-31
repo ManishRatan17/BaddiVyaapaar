@@ -26,7 +26,7 @@ export const listQuery = z
   })
   .strict();
 
-const loans = `SELECT l.id,l.person_id,l.direction,l.status,l.agreed_principal_paise,
+export const loans = `SELECT l.id,l.person_id,l.direction,l.status,l.agreed_principal_paise,
   l.interest_method,l.day_count_convention,l.include_start_date,l.calendar_month_proration,l.notes,l.version,
   l.start_date::text,l.maturity_date::text,
   coalesce((SELECT json_agg(json_build_object('date',r.effective_from,'ppm',r.rate_ppm::text,
