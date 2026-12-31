@@ -51,7 +51,18 @@ function formatMonthsCompleted(startDate: string, asOfDate: string): string {
     let months = (end.year - start.year) * 12 + (end.month - start.month);
     if (end.day < start.day) months -= 1;
     if (months < 0) months = 0;
-    return `${months} ${months === 1 ? 'month' : 'months'} completed`;
+    const suffix =
+      months % 100 >= 11 && months % 100 <= 13
+        ? 'ᵗʰ'
+        : months % 10 === 1
+          ? 'ˢᵗ'
+          : months % 10 === 2
+            ? 'ⁿᵈ'
+            : months % 10 === 3
+              ? 'ʳᵈ'
+              : 'ᵗʰ';
+
+    return `${months}${suffix} Month`;
   } catch {
     return '';
   }
@@ -150,8 +161,46 @@ export default function LoanDetailScreen() {
       )
       : 0;
 
-  // Show newest transactions first for instant scanability
-  const orderedEvents = [...events].reverse();
+  // Build unified audit log: transactions + interest rate changes (newest first)
+  const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
+    a.effectiveFrom.localeCompare(b.effectiveFrom)
+  );
+  const timelineItems: Array<
+    | { kind: 'EVENT'; date: string; key: string; event: (typeof events)[number] }
+    | {
+        kind: 'RATE_CHANGE';
+        date: string;
+        key: string;
+        fromRatePpm: bigint;
+        fromPeriod: RatePeriod;
+        toRatePpm: bigint;
+        toPeriod: RatePeriod;
+      }
+  > = [
+    ...events.map((event) => ({
+      kind: 'EVENT' as const,
+      date: event.effectiveDate,
+      key: event.id,
+      event,
+    })),
+    ...sortedRatePeriods.slice(1).map((curr, idx) => {
+      const prev = sortedRatePeriods[idx];
+      return {
+        kind: 'RATE_CHANGE' as const,
+        date: curr.effectiveFrom,
+        key: `rate-${curr.effectiveFrom}-${idx}`,
+        fromRatePpm: prev.ratePpm,
+        fromPeriod: prev.ratePeriod,
+        toRatePpm: curr.ratePpm,
+        toPeriod: curr.ratePeriod,
+      };
+    }),
+  ].sort((a, b) => {
+    const cmp = b.date.localeCompare(a.date);
+    if (cmp !== 0) return cmp;
+    // Show rate change above same-day older event for visibility
+    return a.kind === 'RATE_CHANGE' ? -1 : b.kind === 'RATE_CHANGE' ? 1 : 0;
+  });
 
   const commitRateChange = async (ratePpm: bigint) => {
     try {
@@ -267,10 +316,9 @@ export default function LoanDetailScreen() {
             <Text numberOfLines={1} style={[styles.personName, { color: palette.text }]}>
               {person.name}
             </Text>
-            <Text style={[styles.heroCaption, { color: palette.textMuted }]}>
-              As of {position.asOfDate}
+            <Text style={[styles.heroCaption, { color: '#2563EB' }]}>
               {formatMonthsCompleted(loan.startDate, position.asOfDate)
-                ? ` · ${formatMonthsCompleted(loan.startDate, position.asOfDate)}`
+                ? ` ${formatMonthsCompleted(loan.startDate, position.asOfDate)}`
                 : ''}
             </Text>
           </View>
@@ -407,17 +455,56 @@ export default function LoanDetailScreen() {
       {/* Transaction History */}
       <SectionHeader
         title="Transaction History"
-        trailing={`${events.length} ${events.length === 1 ? 'entry' : 'entries'}`}
+        trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
       />
       <Card padded={false}>
-        {orderedEvents.length === 0 ? (
+        {timelineItems.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={[styles.helperText, { color: palette.textMuted }]}>
               No transactions posted yet.
             </Text>
           </View>
         ) : (
-          orderedEvents.map((ev, idx) => {
+          timelineItems.map((entry, idx) => {
+            if (entry.kind === 'RATE_CHANGE') {
+              const samePeriod = entry.fromPeriod === entry.toPeriod;
+              const deltaPpm = samePeriod ? entry.toRatePpm - entry.fromRatePpm : 0n;
+              const isIncrease = samePeriod && deltaPpm > 0n;
+              const isDecrease = samePeriod && deltaPpm < 0n;
+              const deltaAbs = deltaPpm < 0n ? -deltaPpm : deltaPpm;
+              const deltaText = samePeriod && deltaPpm !== 0n
+                ? `${isIncrease ? '+' : '-'}${formatRatePpm(deltaAbs, entry.toPeriod)}`
+                : null;
+              const badgeTone = isIncrease ? 'borrowed' : isDecrease ? 'lent' : 'info';
+
+              return (
+                <View
+                  key={entry.key}
+                  style={[
+                    styles.eventRow,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                    { backgroundColor: palette.surfaceSubtle },
+                  ]}>
+                  <View style={styles.eventContent}>
+                    <View style={styles.eventTopLine}>
+                      <Badge label="Rate Changed" tone={badgeTone} />
+                      <Text style={[styles.eventAmount, { color: palette.text }]}>
+                        {formatRatePpm(entry.fromRatePpm, entry.fromPeriod)} →{' '}
+                        {formatRatePpm(entry.toRatePpm, entry.toPeriod)}
+                      </Text>
+                    </View>
+                    <Text style={[styles.eventMeta, { color: palette.textMuted }]}>
+                      Effective {entry.date}
+                      {deltaText
+                        ? ` · ${isIncrease ? 'Increased' : 'Decreased'} by ${deltaText}`
+                        : ''}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }
+
+            const ev = entry.event;
             const isReversed = reversedIds.has(ev.id);
             const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
 
