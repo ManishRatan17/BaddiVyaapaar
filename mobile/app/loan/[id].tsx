@@ -647,18 +647,20 @@ export default function LoanDetailScreen() {
 
             const ev = entry.event;
             const isReversed = reversedIds.has(ev.id);
+            const principalPaise = ev.allocations
+              .filter((a) => a.component === 'PRINCIPAL')
+              .reduce((s, a) => s + a.amountPaise, 0n);
+            const interestPaise = ev.allocations
+              .filter((a) => a.component === 'INTEREST')
+              .reduce((s, a) => s + a.amountPaise, 0n);
             const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
-            const hasPrincipal = ev.allocations.some(
-              (a) => a.component === 'PRINCIPAL' && a.amountPaise > 0n
-            );
-            const hasInterest = ev.allocations.some(
-              (a) => a.component === 'INTEREST' && a.amountPaise > 0n
-            );
+            const hasPrincipal = principalPaise > 0n;
+            const hasInterest = interestPaise > 0n;
             const categoryLabel =
               ev.type === 'REVERSAL' || isReversed
                 ? 'Reversed'
                 : hasPrincipal && hasInterest
-                  ? 'Split'
+                  ? 'Payment'
                   : hasInterest
                     ? 'Interest'
                     : 'Principal';
@@ -726,13 +728,28 @@ export default function LoanDetailScreen() {
                     {ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''}
                     {ev.referenceNo ? ` · ${ev.referenceNo}` : ''}
                   </Text>
+                  {hasPrincipal && hasInterest && !isReversed ? (
+                    <Text style={styles.txBreakdownLine}>
+                      <Text style={{ color: palette.borrowed, fontWeight: '700' }}>
+                        Interest {formatINR(interestPaise)}
+                      </Text>
+                      <Text style={{ color: palette.textMuted }}> · </Text>
+                      <Text style={{ color: palette.lent, fontWeight: '700' }}>
+                        Principal {formatINR(principalPaise)}
+                      </Text>
+                    </Text>
+                  ) : null}
                 </View>
                 <View style={styles.txRight}>
                   <Text
                     style={[
                       styles.txAmount,
                       {
-                        color: isReversed ? palette.textMuted : iconFg,
+                        color: isReversed
+                          ? palette.textMuted
+                          : hasPrincipal && hasInterest
+                            ? palette.text
+                            : iconFg,
                         textDecorationLine: isReversed ? 'line-through' : 'none',
                       },
                     ]}>
@@ -1074,6 +1091,11 @@ const styles = StyleSheet.create({
   txSub: {
     fontSize: 12,
     fontWeight: '500',
+  },
+  txBreakdownLine: {
+    fontSize: 11.5,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   txRight: {
     alignItems: 'flex-end',

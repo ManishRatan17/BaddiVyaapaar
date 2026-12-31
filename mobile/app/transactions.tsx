@@ -266,7 +266,7 @@ export default function TransactionsScreen() {
                   : section === 'INTEREST'
                     ? 'Interest'
                     : hasPrincipal && hasInterest
-                      ? 'Split'
+                      ? 'Payment'
                       : hasInterest
                         ? 'Interest'
                         : 'Principal';
@@ -338,6 +338,17 @@ export default function TransactionsScreen() {
                     {entry.paymentMethod ? ` · ${entry.paymentMethod}` : ''}
                     {timeLabel ? ` · ${timeLabel}` : ''}
                   </Text>
+                  {section === 'ALL' && hasPrincipal && hasInterest && !entry.isReversed ? (
+                    <Text style={styles.txBreakdownLine}>
+                      <Text style={{ color: palette.borrowed, fontWeight: '700' }}>
+                        Interest {formatINR(entry.interestPaise)}
+                      </Text>
+                      <Text style={{ color: palette.textMuted }}> · </Text>
+                      <Text style={{ color: palette.lent, fontWeight: '700' }}>
+                        Principal {formatINR(entry.principalPaise)}
+                      </Text>
+                    </Text>
+                  ) : null}
                 </View>
 
                 <View style={styles.txRight}>
@@ -345,7 +356,11 @@ export default function TransactionsScreen() {
                     style={[
                       styles.txAmount,
                       {
-                        color: entry.isReversed ? palette.textMuted : iconFg,
+                        color: entry.isReversed
+                          ? palette.textMuted
+                          : categoryLabel === 'Payment'
+                            ? palette.text
+                            : iconFg,
                         textDecorationLine: entry.isReversed ? 'line-through' : 'none',
                       },
                     ]}>
@@ -512,6 +527,11 @@ const styles = StyleSheet.create({
   txSub: {
     fontSize: 12,
     fontWeight: '500',
+  },
+  txBreakdownLine: {
+    fontSize: 11.5,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   txRight: {
     alignItems: 'flex-end',
