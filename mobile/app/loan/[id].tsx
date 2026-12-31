@@ -44,6 +44,19 @@ function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
   return `${num}% ${period === 'MONTHLY' ? '/mo' : '/yr'}`;
 }
 
+function formatMonthsCompleted(startDate: string, asOfDate: string): string {
+  try {
+    const start = parseLocalDate(startDate);
+    const end = parseLocalDate(asOfDate);
+    let months = (end.year - start.year) * 12 + (end.month - start.month);
+    if (end.day < start.day) months -= 1;
+    if (months < 0) months = 0;
+    return `${months} ${months === 1 ? 'month' : 'months'} completed`;
+  } catch {
+    return '';
+  }
+}
+
 function formatDayCount(convention: string): string {
   if (convention === 'THIRTY_DAY_MONTH') return '30-Day Mo.';
   if (convention === 'ACTUAL_365') return 'Actual/365';
@@ -221,23 +234,23 @@ export default function LoanDetailScreen() {
           title: 'Loan Detail',
           headerRight: !settled
             ? () => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Change interest rate"
-                  hitSlop={8}
-                  onPress={() => setRateModalOpen(true)}
-                  style={[
-                    styles.changeRateBtn,
-                    {
-                      backgroundColor: palette.surfaceSubtle,
-                      borderColor: palette.borderStrong,
-                    },
-                  ]}>
-                  <Text style={[styles.changeRateText, { color: palette.text }]}>
-                    Change Rate
-                  </Text>
-                </Pressable>
-              )
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Change interest rate"
+                hitSlop={8}
+                onPress={() => setRateModalOpen(true)}
+                style={[
+                  styles.changeRateBtn,
+                  {
+                    backgroundColor: palette.surfaceSubtle,
+                    borderColor: palette.borderStrong,
+                  },
+                ]}>
+                <Text style={[styles.changeRateText, { color: palette.text }]}>
+                  Change Rate
+                </Text>
+              </Pressable>
+            )
             : undefined,
         }}
       />
@@ -256,6 +269,9 @@ export default function LoanDetailScreen() {
             </Text>
             <Text style={[styles.heroCaption, { color: palette.textMuted }]}>
               As of {position.asOfDate}
+              {formatMonthsCompleted(loan.startDate, position.asOfDate)
+                ? ` · ${formatMonthsCompleted(loan.startDate, position.asOfDate)}`
+                : ''}
             </Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -276,6 +292,14 @@ export default function LoanDetailScreen() {
             adjustsFontSizeToFit
             style={[styles.heroAmount, { color: palette.text }]}>
             {formatINR(position.totalOutstandingPaise)}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[styles.termValue, { color: palette.text, fontSize: 17 }]}
+          >
+            {activeRate
+              ? formatRatePpm(activeRate.ratePpm, activeRate.ratePeriod)
+              : '0%'}
           </Text>
         </View>
 
@@ -363,38 +387,7 @@ export default function LoanDetailScreen() {
         </View>
       </Card>
 
-      {/* Compact Loan Terms Card */}
-      <Card style={styles.termsCard}>
-        <View style={styles.termsRow}>
-          <View style={styles.termCol}>
-            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Rate</Text>
-            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
-              {activeRate
-                ? formatRatePpm(activeRate.ratePpm, activeRate.ratePeriod)
-                : '0%'}
-            </Text>
-          </View>
-          <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
-          <View style={styles.termCol}>
-            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Method</Text>
-            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
-              {formatMethod(loan.interestMethod)}
-            </Text>
-          </View>
-          <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
-          <View style={styles.termCol}>
-            <Text style={[styles.termLabel, { color: palette.textMuted }]}>Day Count</Text>
-            <Text numberOfLines={1} style={[styles.termValue, { color: palette.text }]}>
-              {loan.calendarMonthProration ? 'Calendar month' : formatDayCount(loan.dayCountConvention)}
-            </Text>
-          </View>
-        </View>
-        <Text style={[styles.termsMeta, { color: palette.textMuted }]}>
-          Started {loan.startDate}
-          {loan.maturityDate ? ` · Due ${loan.maturityDate}` : ''}
-          {loan.notes ? `\n${loan.notes}` : ''}
-        </Text>
-      </Card>
+
 
       {/* Primary Action — Opens dedicated full-screen Record Payment page */}
       {settled ? (
