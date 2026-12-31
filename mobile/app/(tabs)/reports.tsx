@@ -17,10 +17,8 @@ import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import {
   buildLedgerReport,
-  buildPeriodAnalytics,
   formatShareableSummary,
   generateLedgerCsv,
-  type AnalyticsGranularity,
 } from '@/src/domain/reports';
 import { useLedger } from '@/src/state/LedgerContext';
 
@@ -30,7 +28,6 @@ export default function ReportsScreen() {
   const { showToast } = useToast();
   const { lentSummaries, borrowedSummaries, kpis } = useLedger();
   const [fyFilter, setFyFilter] = useState<string>('ALL');
-  const [granularity, setGranularity] = useState<AnalyticsGranularity>('MONTH');
   const [exportError, setExportError] = useState<{
     title: string;
     message: string;
@@ -55,11 +52,6 @@ export default function ReportsScreen() {
     [reportLoans, fyFilter]
   );
 
-  const periodBuckets = useMemo(
-    () => buildPeriodAnalytics(reportLoans, granularity, fyFilter),
-    [reportLoans, granularity, fyFilter]
-  );
-
   const filterOptions = useMemo(
     () => [
       { value: 'ALL', label: 'All Time' },
@@ -70,26 +62,6 @@ export default function ReportsScreen() {
     ],
     [report.availableFys]
   );
-
-  const maxInterestPaise = useMemo(() => {
-    let max = 1n;
-    for (const b of periodBuckets) {
-      if (b.interestEarnedPaise > max) max = b.interestEarnedPaise;
-      if (b.interestPaidPaise > max) max = b.interestPaidPaise;
-    }
-    return max;
-  }, [periodBuckets]);
-
-  const maxPrincipalPaise = useMemo(() => {
-    let max = 1n;
-    for (const b of periodBuckets) {
-      if (b.moneyLentPaise > max) max = b.moneyLentPaise;
-      if (b.moneyBorrowedPaise > max) max = b.moneyBorrowedPaise;
-      if (b.principalRecoveredPaise > max) max = b.principalRecoveredPaise;
-      if (b.principalRepaidPaise > max) max = b.principalRepaidPaise;
-    }
-    return max;
-  }, [periodBuckets]);
 
   const handleShareSummary = async () => {
     setExportError(null);
@@ -268,156 +240,6 @@ export default function ReportsScreen() {
             {formatINR(report.accruedPayablePaise)} ({formatINR(report.unpaidPayableInterestPaise)})
           </Text>
         </View>
-      </Card>
-
-      {/* Granularity Switcher */}
-      <SectionHeader title="Period Breakdown" />
-      <SegmentedControl
-        options={[
-          { value: 'WEEK', label: 'Weekly' },
-          { value: 'MONTH', label: 'Monthly' },
-          { value: 'YEAR', label: 'Yearly' },
-        ]}
-        value={granularity}
-        onChange={setGranularity}
-      />
-
-      {/* Interest Earned vs Paid Chart */}
-      <Card>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Interest Earned vs Paid
-        </Text>
-        <View style={styles.legend}>
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: palette.lent }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Earned</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: palette.borrowed }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Paid</Text>
-          </View>
-        </View>
-
-        {periodBuckets.length === 0 ? (
-          <Text style={[styles.meta, { color: palette.textMuted, paddingVertical: 8 }]}>
-            No activity recorded in this period yet.
-          </Text>
-        ) : (
-          periodBuckets.map((b) => {
-            const earnedPct = Number((b.interestEarnedPaise * 100n) / maxInterestPaise);
-            const paidPct = Number((b.interestPaidPaise * 100n) / maxInterestPaise);
-            return (
-              <View key={`int-${b.key}`} style={styles.barBlock}>
-                <Text style={[styles.barMonth, { color: palette.text }]}>{b.label}</Text>
-                <View style={styles.barTrackRow}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        width: `${Math.max(earnedPct, b.interestEarnedPaise > 0n ? 6 : 0)}%`,
-                        backgroundColor: palette.lent,
-                      },
-                    ]}
-                  />
-                  <Text style={[styles.barAmount, { color: palette.lent }]}>
-                    {formatINR(b.interestEarnedPaise)}
-                  </Text>
-                </View>
-                <View style={styles.barTrackRow}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        width: `${Math.max(paidPct, b.interestPaidPaise > 0n ? 6 : 0)}%`,
-                        backgroundColor: palette.borrowed,
-                      },
-                    ]}
-                  />
-                  <Text style={[styles.barAmount, { color: palette.borrowed }]}>
-                    {formatINR(b.interestPaidPaise)}
-                  </Text>
-                </View>
-              </View>
-            );
-          })
-        )}
-      </Card>
-
-      {/* Principal Flow Chart */}
-      <Card>
-        <Text style={[styles.sectionTitle, { color: palette.text }]}>
-          Principal Flows
-        </Text>
-        <View style={styles.legend}>
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: palette.lent }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Lent</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: palette.info }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Recovered</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.dot, { backgroundColor: palette.borrowed }]} />
-            <Text style={[styles.meta, { color: palette.textMuted }]}>Borrowed</Text>
-          </View>
-        </View>
-
-        {periodBuckets.length === 0 ? (
-          <Text style={[styles.meta, { color: palette.textMuted, paddingVertical: 8 }]}>
-            No principal movements recorded in this period yet.
-          </Text>
-        ) : (
-          periodBuckets.map((b) => {
-            const lentPct = Number((b.moneyLentPaise * 100n) / maxPrincipalPaise);
-            const recPct = Number((b.principalRecoveredPaise * 100n) / maxPrincipalPaise);
-            const borPct = Number((b.moneyBorrowedPaise * 100n) / maxPrincipalPaise);
-            return (
-              <View key={`prin-${b.key}`} style={styles.barBlock}>
-                <Text style={[styles.barMonth, { color: palette.text }]}>{b.label}</Text>
-                {b.moneyLentPaise > 0n ? (
-                  <View style={styles.barTrackRow}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        { width: `${Math.max(lentPct, 6)}%`, backgroundColor: palette.lent },
-                      ]}
-                    />
-                    <Text style={[styles.barAmount, { color: palette.lent }]}>
-                      Lent {formatINR(b.moneyLentPaise)}
-                    </Text>
-                  </View>
-                ) : null}
-                {b.principalRecoveredPaise > 0n ? (
-                  <View style={styles.barTrackRow}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        { width: `${Math.max(recPct, 6)}%`, backgroundColor: palette.info },
-                      ]}
-                    />
-                    <Text style={[styles.barAmount, { color: palette.info }]}>
-                      Rec. {formatINR(b.principalRecoveredPaise)}
-                    </Text>
-                  </View>
-                ) : null}
-                {b.moneyBorrowedPaise > 0n ? (
-                  <View style={styles.barTrackRow}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        { width: `${Math.max(borPct, 6)}%`, backgroundColor: palette.borrowed },
-                      ]}
-                    />
-                    <Text style={[styles.barAmount, { color: palette.borrowed }]}>
-                      Borr. {formatINR(b.moneyBorrowedPaise)}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            );
-          })
-        )}
       </Card>
 
       {/* Actions */}
