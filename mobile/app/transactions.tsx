@@ -256,12 +256,56 @@ export default function TransactionsScreen() {
                 : section === 'INTEREST'
                   ? entry.interestPaise
                   : entry.totalAmountPaise;
-            const tone =
+            const hasPrincipal = entry.principalPaise > 0n;
+            const hasInterest = entry.interestPaise > 0n;
+            const categoryLabel =
               entry.isReversed || entry.type === 'REVERSAL'
-                ? 'danger'
-                : isLent
-                  ? 'lent'
-                  : 'borrowed';
+                ? 'Reversed'
+                : section === 'PRINCIPAL'
+                  ? 'Principal'
+                  : section === 'INTEREST'
+                    ? 'Interest'
+                    : hasPrincipal && hasInterest
+                      ? 'Split'
+                      : hasInterest
+                        ? 'Interest'
+                        : 'Principal';
+            const iconBg =
+              entry.isReversed || entry.type === 'REVERSAL'
+                ? palette.dangerBg
+                : categoryLabel === 'Interest'
+                  ? palette.borrowedBg
+                  : isLent
+                    ? palette.lentBg
+                    : palette.borrowedBg;
+            const iconFg =
+              entry.isReversed || entry.type === 'REVERSAL'
+                ? palette.danger
+                : categoryLabel === 'Interest'
+                  ? palette.borrowed
+                  : isLent
+                    ? palette.lent
+                    : palette.borrowed;
+            const iconGlyph =
+              entry.isReversed || entry.type === 'REVERSAL'
+                ? '↩'
+                : categoryLabel === 'Interest'
+                  ? '◷'
+                  : entry.type === 'DISBURSEMENT'
+                    ? isLent
+                      ? '↑'
+                      : '↓'
+                    : isLent
+                      ? '↓'
+                      : '↑';
+            const formattedDate = (() => {
+              const [y, m, d] = entry.effectiveDate.split('-');
+              const idxM = Number(m) - 1;
+              if (!y || Number.isNaN(idxM) || idxM < 0 || idxM > 11) {
+                return entry.effectiveDate;
+              }
+              return `${d} ${MONTH_NAMES[idxM]} ${y}`;
+            })();
 
             return (
               <Pressable
@@ -269,51 +313,50 @@ export default function TransactionsScreen() {
                 disabled={!entry.loanId}
                 onPress={() => entry.loanId && router.push(`/loan/${entry.loanId}`)}
                 style={({ pressed }) => [
-                  styles.row,
+                  styles.txRow,
                   idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
                   pressed && { backgroundColor: palette.surfaceSubtle },
                 ]}>
-                <View style={styles.topLine}>
-                  <Text numberOfLines={1} style={[styles.person, { color: palette.text }]}>
-                    {entry.personName}
-                  </Text>
+                <View style={[styles.txIconCircle, { backgroundColor: iconBg }]}>
+                  <Text style={[styles.txIconText, { color: iconFg }]}>{iconGlyph}</Text>
+                </View>
+
+                <View style={styles.txMiddle}>
                   <Text
+                    numberOfLines={1}
                     style={[
-                      styles.amount,
+                      styles.txTitle,
                       {
                         color: entry.isReversed ? palette.textMuted : palette.text,
                         textDecorationLine: entry.isReversed ? 'line-through' : 'none',
                       },
                     ]}>
-                    {formatINR(primaryAmount)}
+                    {entry.personName}
                   </Text>
-                </View>
-
-                <View style={styles.badgeRow}>
-                  <Badge
-                    label={`${entry.isReversed ? 'Reversed' : entry.type.replace('_', ' ')}`}
-                    tone={tone}
-                  />
-                  {entry.paymentMethod ? (
-                    <Badge label={entry.paymentMethod} tone="neutral" />
-                  ) : null}
-                  <Text style={[styles.dateText, { color: palette.textMuted }]}>
-                    {entry.effectiveDate}
+                  <Text numberOfLines={1} style={[styles.txSub, { color: palette.textMuted }]}>
+                    {formattedDate}
+                    {entry.paymentMethod ? ` · ${entry.paymentMethod}` : ''}
                     {timeLabel ? ` · ${timeLabel}` : ''}
                   </Text>
                 </View>
 
-                <Text style={[styles.splitText, { color: palette.textSecondary }]}>
-                  Principal {formatINR(entry.principalPaise)} · Interest{' '}
-                  {formatINR(entry.interestPaise)}
-                  {entry.feePaise > 0n ? ` · Fees ${formatINR(entry.feePaise)}` : ''}
-                </Text>
-
-                {entry.referenceNo || entry.note ? (
-                  <Text style={[styles.meta, { color: palette.textMuted }]}>
-                    {[entry.referenceNo, entry.note].filter(Boolean).join(' · ')}
+                <View style={styles.txRight}>
+                  <Text
+                    style={[
+                      styles.txAmount,
+                      {
+                        color: entry.isReversed ? palette.textMuted : iconFg,
+                        textDecorationLine: entry.isReversed ? 'line-through' : 'none',
+                      },
+                    ]}>
+                    {formatINR(primaryAmount)}
                   </Text>
-                ) : null}
+                  <View style={[styles.txPill, { backgroundColor: iconBg }]}>
+                    <Text style={[styles.txPillText, { color: iconFg }]}>
+                      {categoryLabel}
+                    </Text>
+                  </View>
+                </View>
               </Pressable>
             );
           })}
@@ -440,4 +483,52 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
   },
   monthOptionText: { fontSize: 15, fontWeight: '600' },
+  txRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  txIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txIconText: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  txMiddle: {
+    flex: 1,
+    gap: 2,
+  },
+  txTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  txSub: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  txRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  txAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  txPill: {
+    borderRadius: Radius.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+  },
+  txPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
 });

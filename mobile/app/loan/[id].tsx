@@ -27,6 +27,7 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
+import { computeMonthlyInterestPaise } from '@/src/domain/expectedInterest';
 import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
 import {
@@ -42,6 +43,41 @@ function formatRatePpm(ratePpm: bigint, period: RatePeriod): string {
   const frac = (ratePpm % 10_000n).toString().padStart(4, '0').replace(/0+$/, '');
   const num = frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
   return `${num}% ${period === 'MONTHLY' ? '/mo' : '/yr'}`;
+}
+
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatPrettyDate(isoDate: string): string {
+  try {
+    const { year, month, day } = parseLocalDate(isoDate);
+    return `${String(day).padStart(2, '0')} ${SHORT_MONTHS[month - 1]} ${year}`;
+  } catch {
+    return isoDate;
+  }
+}
+
+function ordinalLabel(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
+}
+
+function addMonthsClamped(isoDate: string, count: number): string {
+  const { year, month, day } = parseLocalDate(isoDate);
+  const totalMonths = year * 12 + (month - 1) + count;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1;
+  const maxDay = new Date(targetYear, targetMonth, 0).getDate();
+  const clampedDay = Math.min(day, maxDay);
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 function formatMonthsCompleted(startDate: string, asOfDate: string): string {
@@ -165,6 +201,50 @@ export default function LoanDetailScreen() {
   const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
     a.effectiveFrom.localeCompare(b.effectiveFrom)
   );
+  // Derive monthly "Interest Accrued" display rows (1st Month, 2nd Month, ...) up to asOfDate
+  const accrualRows: Array<{
+    kind: 'ACCRUAL';
+    date: string;
+    key: string;
+    monthIndex: number;
+    amountPaise: bigint;
+  }> = [];
+  if (position.principalDisbursedPaise > 0n && activeRate) {
+    const startParsed = parseLocalDate(loan.startDate);
+    const endParsed = parseLocalDate(position.asOfDate);
+    let completedMonths =
+      (endParsed.year - startParsed.year) * 12 + (endParsed.month - startParsed.month);
+    if (endParsed.day < startParsed.day) completedMonths -= 1;
+    completedMonths = Math.max(0, Math.min(completedMonths, 24));
+    const principalBase =
+      loan.interestMethod === 'FLAT_SIMPLE'
+        ? position.principalDisbursedPaise
+        : position.principalOutstandingPaise > 0n
+          ? position.principalOutstandingPaise
+          : position.principalDisbursedPaise;
+    for (let m = 1; m <= completedMonths; m++) {
+      const cycleDate = addMonthsClamped(loan.startDate, m);
+      const rateForCycle =
+        [...sortedRatePeriods].reverse().find((rp) => rp.effectiveFrom <= cycleDate) ??
+        activeRate;
+      const amt = computeMonthlyInterestPaise(
+        principalBase,
+        rateForCycle.ratePpm,
+        rateForCycle.ratePeriod
+      );
+      if (amt > 0n) {
+        accrualRows.push({
+          kind: 'ACCRUAL',
+          date: cycleDate,
+          key: `accrual-${m}-${cycleDate}`,
+          monthIndex: m,
+          amountPaise: amt,
+        });
+      }
+    }
+  }
+
+  // Build unified audit log: transactions + rate changes + derived monthly accrual rows (newest first)
   const timelineItems: Array<
     | { kind: 'EVENT'; date: string; key: string; event: (typeof events)[number] }
     | {
@@ -176,6 +256,13 @@ export default function LoanDetailScreen() {
         toRatePpm: bigint;
         toPeriod: RatePeriod;
       }
+    | {
+        kind: 'ACCRUAL';
+        date: string;
+        key: string;
+        monthIndex: number;
+        amountPaise: bigint;
+      }
   > = [
     ...events.map((event) => ({
       kind: 'EVENT' as const,
@@ -183,6 +270,7 @@ export default function LoanDetailScreen() {
       key: event.id,
       event,
     })),
+    ...accrualRows,
     ...sortedRatePeriods.slice(1).map((curr, idx) => {
       const prev = sortedRatePeriods[idx];
       return {
@@ -198,8 +286,9 @@ export default function LoanDetailScreen() {
   ].sort((a, b) => {
     const cmp = b.date.localeCompare(a.date);
     if (cmp !== 0) return cmp;
-    // Show rate change above same-day older event for visibility
-    return a.kind === 'RATE_CHANGE' ? -1 : b.kind === 'RATE_CHANGE' ? 1 : 0;
+    const rank = (k: 'RATE_CHANGE' | 'EVENT' | 'ACCRUAL') =>
+      k === 'RATE_CHANGE' ? 0 : k === 'EVENT' ? 1 : 2;
+    return rank(a.kind) - rank(b.kind);
   });
 
   const commitRateChange = async (ratePpm: bigint) => {
@@ -316,9 +405,10 @@ export default function LoanDetailScreen() {
             <Text numberOfLines={1} style={[styles.personName, { color: palette.text }]}>
               {person.name}
             </Text>
-            <Text style={[styles.heroCaption, { color: '#2563EB' }]}>
+            <Text style={[styles.heroCaption, { color: palette.textMuted }]}>
+              Started {formatPrettyDate(loan.startDate)}
               {formatMonthsCompleted(loan.startDate, position.asOfDate)
-                ? ` ${formatMonthsCompleted(loan.startDate, position.asOfDate)}`
+                ? ` · ${formatMonthsCompleted(loan.startDate, position.asOfDate)}`
                 : ''}
             </Text>
           </View>
@@ -452,9 +542,9 @@ export default function LoanDetailScreen() {
         />
       )}
 
-      {/* Transaction History */}
+      {/* Recent Transactions (matching clean icon + right-pill timeline layout) */}
       <SectionHeader
-        title="Transaction History"
+        title="Recent Transactions"
         trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
       />
       <Card padded={false}>
@@ -466,39 +556,90 @@ export default function LoanDetailScreen() {
           </View>
         ) : (
           timelineItems.map((entry, idx) => {
+            if (entry.kind === 'ACCRUAL') {
+              return (
+                <View
+                  key={entry.key}
+                  style={[
+                    styles.txRow,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                  ]}>
+                  <View style={[styles.txIconCircle, { backgroundColor: palette.borrowedBg }]}>
+                    <Text style={[styles.txIconText, { color: palette.borrowed }]}>◷</Text>
+                  </View>
+                  <View style={styles.txMiddle}>
+                    <Text style={[styles.txTitle, { color: palette.text }]}>
+                      Interest Accrued
+                    </Text>
+                    <Text style={[styles.txSub, { color: palette.textMuted }]}>
+                      {formatPrettyDate(entry.date)} · {ordinalLabel(entry.monthIndex)} Month
+                    </Text>
+                  </View>
+                  <View style={styles.txRight}>
+                    <Text style={[styles.txAmount, { color: palette.borrowed }]}>
+                      {formatINR(entry.amountPaise)}
+                    </Text>
+                    <View style={[styles.txPill, { backgroundColor: palette.borrowedBg }]}>
+                      <Text style={[styles.txPillText, { color: palette.borrowed }]}>
+                        Interest
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              );
+            }
+
             if (entry.kind === 'RATE_CHANGE') {
               const samePeriod = entry.fromPeriod === entry.toPeriod;
               const deltaPpm = samePeriod ? entry.toRatePpm - entry.fromRatePpm : 0n;
               const isIncrease = samePeriod && deltaPpm > 0n;
               const isDecrease = samePeriod && deltaPpm < 0n;
               const deltaAbs = deltaPpm < 0n ? -deltaPpm : deltaPpm;
-              const deltaText = samePeriod && deltaPpm !== 0n
-                ? `${isIncrease ? '+' : '-'}${formatRatePpm(deltaAbs, entry.toPeriod)}`
-                : null;
-              const badgeTone = isIncrease ? 'borrowed' : isDecrease ? 'lent' : 'info';
+              const deltaText =
+                samePeriod && deltaPpm !== 0n
+                  ? `${isIncrease ? '+' : '-'}${formatRatePpm(deltaAbs, entry.toPeriod)}`
+                  : null;
+              const pillBg = isIncrease
+                ? palette.borrowedBg
+                : isDecrease
+                  ? palette.lentBg
+                  : palette.infoBg;
+              const pillFg = isIncrease
+                ? palette.borrowed
+                : isDecrease
+                  ? palette.lent
+                  : palette.info;
 
               return (
                 <View
                   key={entry.key}
                   style={[
-                    styles.eventRow,
+                    styles.txRow,
                     idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
                     { backgroundColor: palette.surfaceSubtle },
                   ]}>
-                  <View style={styles.eventContent}>
-                    <View style={styles.eventTopLine}>
-                      <Badge label="Rate Changed" tone={badgeTone} />
-                      <Text style={[styles.eventAmount, { color: palette.text }]}>
-                        {formatRatePpm(entry.fromRatePpm, entry.fromPeriod)} →{' '}
-                        {formatRatePpm(entry.toRatePpm, entry.toPeriod)}
-                      </Text>
-                    </View>
-                    <Text style={[styles.eventMeta, { color: palette.textMuted }]}>
-                      Effective {entry.date}
+                  <View style={[styles.txIconCircle, { backgroundColor: pillBg }]}>
+                    <Text style={[styles.txIconText, { color: pillFg }]}>%</Text>
+                  </View>
+                  <View style={styles.txMiddle}>
+                    <Text style={[styles.txTitle, { color: palette.text }]}>
+                      Rate Changed
+                    </Text>
+                    <Text style={[styles.txSub, { color: palette.textMuted }]}>
+                      {formatPrettyDate(entry.date)}
                       {deltaText
-                        ? ` · ${isIncrease ? 'Increased' : 'Decreased'} by ${deltaText}`
+                        ? ` · ${isIncrease ? 'Increased' : 'Decreased'} ${deltaText}`
                         : ''}
                     </Text>
+                  </View>
+                  <View style={styles.txRight}>
+                    <Text style={[styles.txAmount, { color: pillFg }]}>
+                      {formatRatePpm(entry.fromRatePpm, entry.fromPeriod)} →{' '}
+                      {formatRatePpm(entry.toRatePpm, entry.toPeriod)}
+                    </Text>
+                    <View style={[styles.txPill, { backgroundColor: pillBg }]}>
+                      <Text style={[styles.txPillText, { color: pillFg }]}>Rate</Text>
+                    </View>
                   </View>
                 </View>
               );
@@ -507,61 +648,101 @@ export default function LoanDetailScreen() {
             const ev = entry.event;
             const isReversed = reversedIds.has(ev.id);
             const total = ev.allocations.reduce((s, a) => s + a.amountPaise, 0n);
-
-            const tone =
+            const hasPrincipal = ev.allocations.some(
+              (a) => a.component === 'PRINCIPAL' && a.amountPaise > 0n
+            );
+            const hasInterest = ev.allocations.some(
+              (a) => a.component === 'INTEREST' && a.amountPaise > 0n
+            );
+            const categoryLabel =
               ev.type === 'REVERSAL' || isReversed
-                ? 'danger'
-                : ev.type === 'REPAYMENT'
-                  ? 'lent'
-                  : 'info';
+                ? 'Reversed'
+                : hasPrincipal && hasInterest
+                  ? 'Split'
+                  : hasInterest
+                    ? 'Interest'
+                    : 'Principal';
 
-            const splitSummary = ev.allocations
-              .filter((a) => a.amountPaise > 0n)
-              .map(
-                (a) =>
-                  `${a.component.charAt(0) + a.component.slice(1).toLowerCase()} ${formatINR(
-                    a.amountPaise
-                  )}`
-              )
-              .join(' · ');
+            const isDisb = ev.type === 'DISBURSEMENT' || ev.type === 'OPENING_BALANCE';
+            const iconBg =
+              ev.type === 'REVERSAL' || isReversed
+                ? palette.dangerBg
+                : hasInterest && !hasPrincipal
+                  ? palette.borrowedBg
+                  : isLent
+                    ? palette.lentBg
+                    : palette.borrowedBg;
+            const iconFg =
+              ev.type === 'REVERSAL' || isReversed
+                ? palette.danger
+                : hasInterest && !hasPrincipal
+                  ? palette.borrowed
+                  : isLent
+                    ? palette.lent
+                    : palette.borrowed;
+            const rowTitle = isDisb
+              ? isLent
+                ? 'Loan Disbursed'
+                : 'Loan Received'
+              : ev.type === 'REPAYMENT'
+                ? isLent
+                  ? 'Payment Received'
+                  : 'Payment Made'
+                : formatEventLabel(ev.type);
+            const iconGlyph =
+              ev.type === 'REVERSAL' || isReversed
+                ? '↩'
+                : isDisb
+                  ? isLent
+                    ? '↑'
+                    : '↓'
+                  : isLent
+                    ? '↓'
+                    : '↑';
 
             return (
               <View
                 key={ev.id}
                 style={[
-                  styles.eventRow,
+                  styles.txRow,
                   idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
                 ]}>
-                <View style={styles.eventContent}>
-                  <View style={styles.eventTopLine}>
-                    <Badge
-                      label={isReversed ? 'Reversed' : formatEventLabel(ev.type)}
-                      tone={tone}
-                    />
-                    <Text
-                      style={[
-                        styles.eventAmount,
-                        {
-                          color: isReversed ? palette.textMuted : palette.text,
-                          textDecorationLine: isReversed ? 'line-through' : 'none',
-                        },
-                      ]}>
-                      {formatINR(total)}
-                    </Text>
-                  </View>
-
-                  {splitSummary.length > 0 ? (
-                    <Text style={[styles.splitText, { color: palette.textSecondary }]}>
-                      {splitSummary}
-                    </Text>
-                  ) : null}
-
-                  <Text style={[styles.eventMeta, { color: palette.textMuted }]}>
-                    {ev.effectiveDate}
+                <View style={[styles.txIconCircle, { backgroundColor: iconBg }]}>
+                  <Text style={[styles.txIconText, { color: iconFg }]}>{iconGlyph}</Text>
+                </View>
+                <View style={styles.txMiddle}>
+                  <Text
+                    style={[
+                      styles.txTitle,
+                      {
+                        color: isReversed ? palette.textMuted : palette.text,
+                        textDecorationLine: isReversed ? 'line-through' : 'none',
+                      },
+                    ]}>
+                    {rowTitle}
+                  </Text>
+                  <Text style={[styles.txSub, { color: palette.textMuted }]}>
+                    {formatPrettyDate(ev.effectiveDate)}
                     {ev.paymentMethod ? ` · ${ev.paymentMethod}` : ''}
                     {ev.referenceNo ? ` · ${ev.referenceNo}` : ''}
-                    {ev.note ? ` · ${ev.note}` : ''}
                   </Text>
+                </View>
+                <View style={styles.txRight}>
+                  <Text
+                    style={[
+                      styles.txAmount,
+                      {
+                        color: isReversed ? palette.textMuted : iconFg,
+                        textDecorationLine: isReversed ? 'line-through' : 'none',
+                      },
+                    ]}>
+                    {formatINR(total)}
+                  </Text>
+                  <View style={[styles.txPill, { backgroundColor: iconBg }]}>
+                    <Text style={[styles.txPillText, { color: iconFg }]}>
+                      {categoryLabel}
+                    </Text>
+                  </View>
                 </View>
               </View>
             );
@@ -863,5 +1044,53 @@ const styles = StyleSheet.create({
   modalBody: {
     gap: Spacing.md,
     paddingBottom: Spacing.xl,
+  },
+  txRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  txIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txIconText: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  txMiddle: {
+    flex: 1,
+    gap: 2,
+  },
+  txTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  txSub: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  txRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  txAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  txPill: {
+    borderRadius: Radius.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+  },
+  txPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
 });
