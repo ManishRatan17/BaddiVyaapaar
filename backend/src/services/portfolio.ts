@@ -1,6 +1,6 @@
 import type { QueryResultRow } from 'pg';
 import { balance } from './reads.ts';
-import type { Movement, Rate } from './interest.ts';
+import { LedgerError, type Movement, type Rate } from './interest.ts';
 
 function financialYear(date: string) {
   const y = Number(date.slice(0, 4)) - (date.slice(5, 7) < '04' ? 1 : 0);
@@ -54,6 +54,7 @@ export function portfolio(rows: QueryResultRow[], today: string) {
   const positions: Record<string, unknown> = Object.create(null);
   const years: Record<string, ReturnType<typeof flows>> = { ALL: flows() };
   const cash: Record<string, { interestCollectedPaise: bigint; interestPaidPaise: bigint }> = {};
+  const invalidLoans: Array<{ loanId: string; code: string }> = [];
   let accruedReceivablePaise = 0n,
     accruedPayablePaise = 0n,
     lentCount = 0,
@@ -75,6 +76,25 @@ export function portfolio(rows: QueryResultRow[], today: string) {
     return [m, d.toISOString().slice(0, 10)];
   });
   for (const row of rows) {
+    // Validate balances before mutating any aggregate buckets (BUG-03):
+    // one invalid loan must never crash the portfolio report or pollute totals.
+    let current: ReturnType<typeof balance>;
+    const monthBalances: Array<[string, string, ReturnType<typeof balance>]> = [];
+    try {
+      current = balance(row, today);
+      for (const [m, date] of dates) {
+        if (date < row.start_date) continue;
+        const b = date === today ? current : balance(row, date);
+        monthBalances.push([m, date, b]);
+      }
+    } catch (err) {
+      if (err instanceof LedgerError) {
+        invalidLoans.push({ loanId: row.id, code: err.message });
+        continue;
+      }
+      throw err;
+    }
+
     const lent = row.direction === 'LENT';
     let disbursed = 0n,
       repaid = 0n,
@@ -109,14 +129,11 @@ export function portfolio(rows: QueryResultRow[], today: string) {
           f[lent ? 'lentIntReceivedPaise' : 'borrowedIntPaidPaise'] += v;
       }
     }
-    const current = balance(row, today);
     const person = (people[row.person_id] ??= { lentPaise: 0n, borrowedPaise: 0n, loanCount: 0 });
     person[lent ? 'lentPaise' : 'borrowedPaise'] += BigInt(current.totalDuePaise);
     person.loanCount++;
     const activeMonths = new Set((row.movements as Movement[]).map((e) => e.date.slice(0, 7)));
-    for (const [m, date] of dates) {
-      if (date < row.start_date) continue;
-      const b = date === today ? current : balance(row, date);
+    for (const [m, date, b] of monthBalances) {
       if (activeMonths.has(m)) {
         (activity[m] ??= Object.create(null))[row.id] = {
           principalOutstandingPaise: b.principalPaise,
@@ -207,8 +224,17 @@ export function portfolio(rows: QueryResultRow[], today: string) {
     ]),
   );
   return JSON.parse(
-    JSON.stringify({ kpis, months, reports, positions, people, activity }, (_, v) =>
-      typeof v === 'bigint' ? String(v) : v,
+    JSON.stringify(
+      {
+        kpis,
+        months,
+        reports,
+        positions,
+        people,
+        activity,
+        ...(invalidLoans.length > 0 ? { invalidLoans } : {}),
+      },
+      (_, v) => (typeof v === 'bigint' ? String(v) : v),
     ),
   );
 }
