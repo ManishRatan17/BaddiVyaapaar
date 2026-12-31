@@ -294,14 +294,14 @@ export default function HomeDashboardScreen() {
     };
   }, [selectedMonth, kpis, lentSummaries, borrowedSummaries, activeLentSummaries, activeBorrowedSummaries]);
 
-  // Derive overdue loans dynamically (never stored in DB; exclude settled loans)
+  // Derive overdue loans dynamically (only when maturity date passed AND unpaid interest remains)
   const overdueLoans = useMemo(
     () =>
       [...activeLentSummaries, ...activeBorrowedSummaries].filter(
         (s) =>
           s.loan.maturityDate !== null &&
           s.loan.maturityDate < kpis.asOfDate &&
-          s.position.totalOutstandingPaise > 0n
+          s.position.interestUnpaidPaise > 0n
       ),
     [activeLentSummaries, activeBorrowedSummaries, kpis.asOfDate]
   );
@@ -439,7 +439,7 @@ export default function HomeDashboardScreen() {
                 ]}>
                 <Text style={[styles.overduePillText, { color: palette.text }]}>
                   {item.person.name.split(' ')[0]}{' '}
-                  {formatINR(item.position.totalOutstandingPaise)}
+                  {formatINR(item.position.interestUnpaidPaise)} int.
                 </Text>
               </Pressable>
             ))}
