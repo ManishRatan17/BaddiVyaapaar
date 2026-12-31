@@ -188,6 +188,13 @@ export interface CreateLoanPayload {
   note?: string;
 }
 
+export interface CreateRatePeriodPayload {
+  effectiveFrom: LocalDate;
+  ratePpm: string;
+  ratePeriod: RatePeriod;
+  reason?: string;
+}
+
 export interface CreateRepaymentPayload {
   paymentId: string;
   expectedVersion: number;
@@ -440,6 +447,25 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       idempotencyKey: string,
     ): Promise<{ id: string; version: string; transactionId?: string }> {
       return request('/api/v1/loans', {
+        method: 'POST',
+        body: payload,
+        idempotencyKey,
+      });
+    },
+
+    async addRatePeriod(
+      loanId: string,
+      payload: CreateRatePeriodPayload,
+      idempotencyKey: string
+    ): Promise<{
+      id: string;
+      loanId: string;
+      version: string;
+      effectiveFrom: LocalDate;
+      ratePpm: string;
+      ratePeriod: RatePeriod;
+    }> {
+      return request(`/api/v1/loans/${encodeURIComponent(loanId)}/rate-periods`, {
         method: 'POST',
         body: payload,
         idempotencyKey,

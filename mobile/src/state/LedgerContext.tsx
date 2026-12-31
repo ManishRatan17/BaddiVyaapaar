@@ -652,19 +652,45 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const changeInterestRate = useCallback(
-    async (_params: {
+    async (params: {
       loanId: string;
       effectiveFrom: LocalDate;
       ratePpm: RatePpm;
       ratePeriod: RatePeriod;
       reason?: string;
     }) => {
-      assertOnlineWrite();
-      throw new Error(
-        'Interest rate revision is not yet supported by the cloud API. No local changes were made.'
+      const client = assertOnlineWrite();
+      const summary = summaries.find((s) => s.loan.id === params.loanId);
+      if (!summary) {
+        throw new Error('Loan not found. Please refresh and try again.');
+      }
+      assertOnOrAfterDate(
+        params.effectiveFrom,
+        summary.loan.startDate,
+        'Rate change date',
+        'loan start date'
       );
+      const rateCheck = validateInterestRate(params.ratePpm, params.ratePeriod);
+      if (!rateCheck.ok) {
+        throw new Error(rateCheck.error);
+      }
+      try {
+        await client.addRatePeriod(
+          params.loanId,
+          {
+            effectiveFrom: params.effectiveFrom,
+            ratePpm: params.ratePpm.toString(),
+            ratePeriod: params.ratePeriod,
+            reason: params.reason?.trim() || undefined,
+          },
+          makeId('idem-rate')
+        );
+        await refreshFromServer(true);
+      } catch (err) {
+        return handleWriteError(err);
+      }
     },
-    [assertOnlineWrite]
+    [assertOnlineWrite, summaries, refreshFromServer, handleWriteError]
   );
 
   const lentSummaries = useMemo(
