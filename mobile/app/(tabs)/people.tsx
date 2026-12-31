@@ -94,31 +94,73 @@ export default function PeopleScreen() {
                   idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
                   pressed && { backgroundColor: palette.surfaceSubtle },
                 ]}>
-                <View style={[styles.avatar, { backgroundColor: palette.tintSoft }]}>
-                  <Text style={[styles.avatarText, { color: palette.tint }]}>
-                    {person.name.charAt(0).toUpperCase()}
-                  </Text>
+                <View style={styles.personTop}>
+                  <View style={[styles.avatar, { backgroundColor: palette.tintSoft }]}>
+                    <Text style={[styles.avatarText, { color: palette.tint }]}>
+                      {person.name.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+
+                  <View style={styles.info}>
+                    <Text numberOfLines={1} style={[styles.name, { color: palette.text }]}>
+                      {person.name}
+                    </Text>
+                    <Text style={[styles.meta, { color: palette.textMuted }]}>
+                      {person.phone ? `${person.phone} · ` : ''}
+                      {lentLoans.length + borrowedLoans.length}{' '}
+                      {lentLoans.length + borrowedLoans.length === 1 ? 'loan' : 'loans'}
+                    </Text>
+                  </View>
+
+                  <Text style={[styles.chevron, { color: palette.textMuted }]}>›</Text>
                 </View>
 
-                <View style={styles.info}>
-                  <Text style={[styles.name, { color: palette.text }]}>
-                    {person.name}
-                  </Text>
-                  <Text style={[styles.meta, { color: palette.textMuted }]}>
-                    {person.phone ? `${person.phone} · ` : ''}
-                    {lentLoans.length + borrowedLoans.length} loan(s)
-                  </Text>
-                  <View style={styles.balanceRow}>
-                    <Text style={[styles.balance, { color: palette.lent }]}>
-                      Owes me {formatINR(lentTotal)}
+                <View style={styles.balanceGrid}>
+                  <View
+                    style={[
+                      styles.balanceTile,
+                      {
+                        backgroundColor: lentTotal > 0n ? palette.lentBg : palette.surfaceSubtle,
+                        borderColor: lentTotal > 0n ? palette.lent : palette.border,
+                      },
+                    ]}>
+                    <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
+                      Owes Me
                     </Text>
-                    <Text style={[styles.balance, { color: palette.borrowed }]}>
-                      I owe {formatINR(borrowedTotal)}
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[
+                        styles.balanceValue,
+                        { color: lentTotal > 0n ? palette.lent : palette.textMuted },
+                      ]}>
+                      {formatINR(lentTotal)}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.balanceTile,
+                      {
+                        backgroundColor:
+                          borrowedTotal > 0n ? palette.borrowedBg : palette.surfaceSubtle,
+                        borderColor: borrowedTotal > 0n ? palette.borrowed : palette.border,
+                      },
+                    ]}>
+                    <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
+                      I Owe
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[
+                        styles.balanceValue,
+                        { color: borrowedTotal > 0n ? palette.borrowed : palette.textMuted },
+                      ]}>
+                      {formatINR(borrowedTotal)}
                     </Text>
                   </View>
                 </View>
-
-                <Text style={[styles.chevron, { color: palette.textMuted }]}>›</Text>
               </Pressable>
             );
           })}
@@ -142,10 +184,13 @@ const styles = StyleSheet.create({
   },
   addBtn: { paddingHorizontal: 16 },
   personRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     paddingHorizontal: Spacing.lg,
     paddingVertical: 14,
+    gap: Spacing.sm + 2,
+  },
+  personTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.md,
   },
   avatar: {
@@ -159,7 +204,26 @@ const styles = StyleSheet.create({
   info: { flex: 1, gap: 2 },
   name: { fontSize: 15, fontWeight: '700' },
   meta: { fontSize: 12 },
-  balanceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 3 },
-  balance: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  balanceGrid: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  balanceTile: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 2,
+  },
+  balanceLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  balanceValue: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
   chevron: { fontSize: 22, fontWeight: '400' },
 });

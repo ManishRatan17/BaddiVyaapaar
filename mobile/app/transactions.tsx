@@ -17,6 +17,7 @@ import type { PaymentMethod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 
 type TxFilter = 'ALL' | 'LENT' | 'BORROWED' | 'REVERSED';
+type TxSection = 'ALL' | 'PRINCIPAL' | 'INTEREST';
 
 const MONTH_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -45,6 +46,7 @@ export default function TransactionsScreen() {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<TxFilter>('ALL');
+  const [section, setSection] = useState<TxSection>('ALL');
   const [method, setMethod] = useState<PaymentMethod | 'ALL'>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
@@ -64,6 +66,12 @@ export default function TransactionsScreen() {
     if (selectedMonth === 'ALL') return filtered;
     return filtered.filter((item) => item.effectiveDate.startsWith(selectedMonth));
   }, [history, method, filter, search, selectedMonth]);
+
+  const displayedEntries = useMemo(() => {
+    if (section === 'PRINCIPAL') return entries.filter((e) => e.principalPaise > 0n);
+    if (section === 'INTEREST') return entries.filter((e) => e.interestPaise > 0n);
+    return entries;
+  }, [entries, section]);
 
   const interestTotals = useMemo(() => {
     let receivedPaise = 0n;
@@ -200,15 +208,28 @@ export default function TransactionsScreen() {
         </Card>
       ) : null}
 
+      <SegmentedControl
+        options={[
+          { value: 'ALL', label: 'All Payments' },
+          { value: 'PRINCIPAL', label: 'Principal' },
+          { value: 'INTEREST', label: 'Interest' },
+        ]}
+        value={section}
+        onChange={setSection}
+      />
+
       <Text style={[styles.count, { color: palette.textMuted }]}>
-        {entries.length} {entries.length === 1 ? 'transaction' : 'transactions'}
+        {displayedEntries.length}{' '}
+        {displayedEntries.length === 1 ? 'transaction' : 'transactions'}
+        {section !== 'ALL' ? ` · ${section === 'PRINCIPAL' ? 'Principal' : 'Interest'} only` : ''}
       </Text>
 
-      {entries.length === 0 ? (
+      {displayedEntries.length === 0 ? (
         <SearchZeroMatchCard
           filterLabel={
             [
               selectedMonth !== 'ALL' ? formatMonthLabel(selectedMonth) : null,
+              section !== 'ALL' ? section : null,
               method !== 'ALL' ? method : null,
               filter !== 'ALL' ? filter : null,
               search.trim() || null,
@@ -219,15 +240,22 @@ export default function TransactionsScreen() {
           onClear={() => {
             setSearch('');
             setFilter('ALL');
+            setSection('ALL');
             setMethod('ALL');
             setSelectedMonth('ALL');
           }}
         />
       ) : (
         <Card padded={false}>
-          {entries.map((entry, idx) => {
+          {displayedEntries.map((entry, idx) => {
             const isLent = entry.direction === 'LENT';
             const timeLabel = formatRecordedTime(entry.recordedAtUtc);
+            const primaryAmount =
+              section === 'PRINCIPAL'
+                ? entry.principalPaise
+                : section === 'INTEREST'
+                  ? entry.interestPaise
+                  : entry.totalAmountPaise;
             const tone =
               entry.isReversed || entry.type === 'REVERSAL'
                 ? 'danger'
@@ -257,7 +285,7 @@ export default function TransactionsScreen() {
                         textDecorationLine: entry.isReversed ? 'line-through' : 'none',
                       },
                     ]}>
-                    {formatINR(entry.totalAmountPaise)}
+                    {formatINR(primaryAmount)}
                   </Text>
                 </View>
 
