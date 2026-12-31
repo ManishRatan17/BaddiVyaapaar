@@ -136,7 +136,10 @@ export default function PersonDetailScreen() {
           allLoans.map(({ loan, position, ratePeriods }, idx) => {
             const isLent = loan.direction === 'LENT';
             const settled = isLoanSettled(loan.status, position);
-            const latestRate = ratePeriods.filter(r=>r.effectiveFrom<=position.asOfDate).at(-1);
+            const latestRate = [...ratePeriods]
+              .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
+              .filter((r) => r.effectiveFrom <= position.asOfDate)
+              .at(-1);
             return (
               <Pressable
                 key={loan.id}

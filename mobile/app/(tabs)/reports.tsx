@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import {
   Badge,
@@ -9,11 +9,10 @@ import {
   CloudStatusBanner,
   ExportErrorCard,
   SectionHeader,
-  SegmentedControl,
   usePalette,
   useToast,
 } from '@/components/ui';
-import { Spacing } from '@/constants/Colors';
+import { Radius, Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { formatShareableSummary, generateLedgerCsv } from '@/src/domain/reports';
 import { useLedger } from '@/src/state/LedgerContext';
@@ -132,7 +131,36 @@ export default function ReportsScreen() {
       </Text>
 
       {filterOptions.length > 1 ? (
-        <SegmentedControl options={filterOptions} value={fyFilter} onChange={setFyFilter} />
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.fyRow}>
+          {filterOptions.map((opt) => {
+            const active = fyFilter === opt.value;
+            return (
+              <Pressable
+                key={opt.value}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => setFyFilter(opt.value)}
+                style={[
+                  styles.fyPill,
+                  {
+                    backgroundColor: active ? palette.tint : palette.card,
+                    borderColor: active ? palette.tint : palette.border,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.fyPillText,
+                    { color: active ? '#FFFFFF' : palette.text },
+                  ]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       ) : null}
 
       {/* Cash Basis Hero */}
@@ -256,6 +284,22 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
   eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7 },
+  fyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: 2,
+  },
+  fyPill: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  fyPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
   heroCard: { padding: Spacing.xl, gap: Spacing.sm },
   cardHeader: {
     flexDirection: 'row',
