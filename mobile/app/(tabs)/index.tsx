@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
 import {
   Pressable,
@@ -65,7 +66,8 @@ export default function HomeDashboardScreen() {
   const router = useRouter();
   const palette = usePalette();
   const { user } = useSession();
-  const { ready, error, kpis, lentSummaries, borrowedSummaries, refresh } = useLedger();
+  const { ready, error, kpis, history, lentSummaries, borrowedSummaries, refresh } =
+    useLedger();
   const greetingName = getGreetingName(user?.email);
 
   const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
@@ -514,6 +516,38 @@ export default function HomeDashboardScreen() {
           </Text>
         </View>
 
+        {/* View All Transactions Shortcut */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="View all transactions"
+          onPress={() => router.push('/transactions')}
+          style={({ pressed }) => [
+            styles.viewTxRow,
+            {
+              backgroundColor: pressed ? palette.surfaceSubtle : idleCardBg,
+              borderColor: idleBorder,
+            },
+          ]}>
+          <View style={[styles.viewTxIcon, { backgroundColor: palette.surfaceSubtle }]}>
+            <SymbolView
+              name={{
+                ios: 'list.bullet.rectangle',
+                android: 'receipt_long',
+                web: 'receipt_long',
+              }}
+              tintColor={palette.textSecondary}
+              size={16}
+            />
+          </View>
+          <Text style={[styles.viewTxLabel, { color: palette.text }]}>
+            View All Transactions
+          </Text>
+          <Text style={[styles.viewTxCount, { color: palette.textMuted }]}>
+            {history.length} {history.length === 1 ? 'entry' : 'entries'}
+          </Text>
+          <Text style={[styles.viewTxChevron, { color: palette.textMuted }]}>›</Text>
+        </Pressable>
+
         {/* Dynamic Detail List for Selected Card (Lent vs Borrowed) */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeaderRow}>
@@ -868,6 +902,37 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  viewTxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 10,
+  },
+  viewTxIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewTxLabel: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  viewTxCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  viewTxChevron: {
+    fontSize: 20,
+    fontWeight: '500',
+    marginTop: -2,
   },
   filterPills: {
     flexDirection: 'row',
