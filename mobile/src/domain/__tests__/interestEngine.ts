@@ -255,12 +255,11 @@ export function computeLoanPosition(
     const rate = getActiveRatePeriod(terms.ratePeriods, start);
     if (!rate) continue;
 
+    const principalRemaining = runningDisbursed - runningReduced;
     const basePrincipalPaise =
-      terms.interestMethod === 'FLAT_SIMPLE'
-        ? runningDisbursed > 0n
-          ? runningDisbursed
-          : terms.agreedPrincipalPaise
-        : runningDisbursed - runningReduced;
+      terms.interestMethod === 'FLAT_SIMPLE' && principalRemaining > 0n
+        ? runningDisbursed
+        : principalRemaining;
 
     const safeBase = basePrincipalPaise > 0n ? basePrincipalPaise : 0n;
     if (safeBase === 0n) continue;

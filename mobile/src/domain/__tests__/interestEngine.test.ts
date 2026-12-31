@@ -540,4 +540,220 @@ describe('interest engine — Section 11 critical test cases', () => {
     );
     assert.equal(switched.interestAccruedPaise, rupeesToPaise('500'));
   });
+
+  it('BUG-05: FLAT_SIMPLE loan stops accruing interest after full settlement and when undisbursed', () => {
+    const terms: LoanTerms = {
+      id: 'bug05-flat',
+      direction: 'LENT',
+      currency: 'INR',
+      agreedPrincipalPaise: rupeesToPaise('10000'),
+      interestMethod: 'FLAT_SIMPLE',
+      dayCountConvention: 'ACTUAL_ACTUAL',
+      calendarMonthProration: true,
+      includeStartDate: true,
+      ratePeriods: [
+        { effectiveFrom: '2026-01-01', ratePpm: percentToRatePpm('2'), ratePeriod: 'MONTHLY' },
+      ],
+    };
+
+    // Undisbursed loan must accrue ₹0 interest (must not fall back to agreedPrincipalPaise).
+    const undisbursed = computeLoanPosition(terms, [], '2026-04-01');
+    assert.equal(undisbursed.interestAccruedPaise, 0n);
+    assert.equal(undisbursed.totalOutstandingPaise, 0n);
+
+    const events: LedgerEvent[] = [
+      {
+        id: 'disb-flat',
+        type: 'DISBURSEMENT',
+        effectiveDate: '2026-01-01',
+        allocations: [
+          { loanId: 'bug05-flat', component: 'PRINCIPAL', amountPaise: rupeesToPaise('10000') },
+        ],
+      },
+      // Partial repayment on 2026-02-01: ₹200 interest + ₹4,000 principal (₹6,000 principal left)
+      {
+        id: 'pay-partial',
+        type: 'REPAYMENT',
+        effectiveDate: '2026-02-01',
+        allocations: [
+          { loanId: 'bug05-flat', component: 'INTEREST', amountPaise: rupeesToPaise('200') },
+          { loanId: 'bug05-flat', component: 'PRINCIPAL', amountPaise: rupeesToPaise('4000') },
+        ],
+      },
+      // Full settlement on 2026-03-01: FLAT interest for Feb is ₹200 (on ₹10,000 disbursed) + ₹6,000 principal
+      {
+        id: 'pay-settle',
+        type: 'REPAYMENT',
+        effectiveDate: '2026-03-01',
+        allocations: [
+          { loanId: 'bug05-flat', component: 'INTEREST', amountPaise: rupeesToPaise('200') },
+          { loanId: 'bug05-flat', component: 'PRINCIPAL', amountPaise: rupeesToPaise('6000') },
+        ],
+      },
+    ];
+
+    // While principal > 0, flat interest accrues on full ₹10,000 disbursed (₹200/mo -> ₹400 by 2026-03-01).
+    const atSettlement = computeLoanPosition(terms, events, '2026-03-01');
+    assert.equal(atSettlement.principalOutstandingPaise, 0n);
+    assert.equal(atSettlement.interestAccruedPaise, rupeesToPaise('400'));
+    assert.equal(atSettlement.interestUnpaidPaise, 0n);
+    assert.equal(atSettlement.totalOutstandingPaise, 0n);
+
+    // 1 month, 3 months, and 1 year AFTER settlement: ZERO further accrual.
+    for (const futureDate of ['2026-04-01', '2026-06-01', '2027-03-01']) {
+      const later = computeLoanPosition(terms, events, futureDate);
+      assert.equal(later.principalOutstandingPaise, 0n);
+      assert.equal(later.interestAccruedPaise, rupeesToPaise('400'));
+      assert.equal(later.interestUnpaidPaise, 0n);
+      assert.equal(later.totalOutstandingPaise, 0n);
+    }
+  });
+
+  it('BUG-06: shared parity matrix matches backend position() across conventions and rates', () => {
+    const cases: Array<{
+      name: string;
+      terms: LoanTerms;
+      events: LedgerEvent[];
+      asOf: string;
+      expectedPrincipal: bigint;
+      expectedInterest: bigint;
+    }> = [
+      {
+        name: 'CALENDAR_MONTH leap Feb reducing MONTHLY',
+        terms: {
+          id: 'p1',
+          direction: 'LENT',
+          currency: 'INR',
+          agreedPrincipalPaise: 1000000n,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration: true,
+          includeStartDate: true,
+          ratePeriods: [{ effectiveFrom: '2024-01-01', ratePpm: 100000n, ratePeriod: 'MONTHLY' }],
+        },
+        events: [
+          {
+            id: 'e1',
+            type: 'DISBURSEMENT',
+            effectiveDate: '2024-01-01',
+            allocations: [{ loanId: 'p1', component: 'PRINCIPAL', amountPaise: 1000000n }],
+          },
+        ],
+        asOf: '2024-02-15',
+        expectedPrincipal: 1000000n,
+        expectedInterest: 148276n,
+      },
+      {
+        name: 'ACTUAL_365 MONTHLY 1 month',
+        terms: {
+          id: 'p2',
+          direction: 'LENT',
+          currency: 'INR',
+          agreedPrincipalPaise: 1000000n,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'ACTUAL_365',
+          calendarMonthProration: false,
+          includeStartDate: true,
+          ratePeriods: [{ effectiveFrom: '2024-01-01', ratePpm: 100000n, ratePeriod: 'MONTHLY' }],
+        },
+        events: [
+          {
+            id: 'e2',
+            type: 'DISBURSEMENT',
+            effectiveDate: '2024-01-01',
+            allocations: [{ loanId: 'p2', component: 'PRINCIPAL', amountPaise: 1000000n }],
+          },
+        ],
+        asOf: '2024-02-01',
+        expectedPrincipal: 1000000n,
+        expectedInterest: 101918n,
+      },
+      {
+        name: 'ACTUAL_ACTUAL MONTHLY 1 month leap year',
+        terms: {
+          id: 'p3',
+          direction: 'LENT',
+          currency: 'INR',
+          agreedPrincipalPaise: 1000000n,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration: false,
+          includeStartDate: true,
+          ratePeriods: [{ effectiveFrom: '2024-01-01', ratePpm: 100000n, ratePeriod: 'MONTHLY' }],
+        },
+        events: [
+          {
+            id: 'e3',
+            type: 'DISBURSEMENT',
+            effectiveDate: '2024-01-01',
+            allocations: [{ loanId: 'p3', component: 'PRINCIPAL', amountPaise: 1000000n }],
+          },
+        ],
+        asOf: '2024-02-01',
+        expectedPrincipal: 1000000n,
+        expectedInterest: 101639n,
+      },
+      {
+        name: 'THIRTY_DAY_MONTH MONTHLY 1 month',
+        terms: {
+          id: 'p4',
+          direction: 'LENT',
+          currency: 'INR',
+          agreedPrincipalPaise: 1000000n,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'THIRTY_DAY_MONTH',
+          calendarMonthProration: false,
+          includeStartDate: true,
+          ratePeriods: [{ effectiveFrom: '2024-01-01', ratePpm: 100000n, ratePeriod: 'MONTHLY' }],
+        },
+        events: [
+          {
+            id: 'e4',
+            type: 'DISBURSEMENT',
+            effectiveDate: '2024-01-01',
+            allocations: [{ loanId: 'p4', component: 'PRINCIPAL', amountPaise: 1000000n }],
+          },
+        ],
+        asOf: '2024-02-01',
+        expectedPrincipal: 1000000n,
+        expectedInterest: 103333n,
+      },
+      {
+        name: 'CALENDAR_MONTH ANNUAL 24% == 2%/mo',
+        terms: {
+          id: 'p5',
+          direction: 'BORROWED',
+          currency: 'INR',
+          agreedPrincipalPaise: 1000000n,
+          interestMethod: 'REDUCING_SIMPLE',
+          dayCountConvention: 'ACTUAL_ACTUAL',
+          calendarMonthProration: true,
+          includeStartDate: true,
+          ratePeriods: [{ effectiveFrom: '2026-01-01', ratePpm: 240000n, ratePeriod: 'ANNUAL' }],
+        },
+        events: [
+          {
+            id: 'e5',
+            type: 'DISBURSEMENT',
+            effectiveDate: '2026-01-01',
+            allocations: [{ loanId: 'p5', component: 'PRINCIPAL', amountPaise: 1000000n }],
+          },
+        ],
+        asOf: '2026-04-01',
+        expectedPrincipal: 1000000n,
+        expectedInterest: 60000n,
+      },
+    ];
+
+    for (const c of cases) {
+      const pos = computeLoanPosition(c.terms, c.events, c.asOf);
+      assert.equal(pos.principalOutstandingPaise, c.expectedPrincipal, c.name);
+      assert.equal(pos.interestUnpaidPaise, c.expectedInterest, c.name);
+      assert.equal(
+        pos.totalOutstandingPaise,
+        c.expectedPrincipal + c.expectedInterest,
+        c.name
+      );
+    }
+  });
 });
