@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
+import { CloudStatusBanner,Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
@@ -10,7 +10,7 @@ import { useLedger } from '@/src/state/LedgerContext';
 export default function LentLoansScreen() {
   const router = useRouter();
   const palette = usePalette();
-  const { lentSummaries, kpis } = useLedger();
+  const { lentSummaries, isOnline,kpis } = useLedger();
 
   const activeLoans = lentSummaries.filter(
     (s) => !isLoanSettled(s.loan.status, s.position)
@@ -22,13 +22,14 @@ export default function LentLoansScreen() {
   if (lentSummaries.length === 0) {
     return (
       <View style={[styles.emptyWrap, { backgroundColor: palette.background }]}>
+        <CloudStatusBanner/>
         <EmptyState
           glyph="↗"
           title="No lent loans yet"
           description="Keep track of money given out, principal remaining, accrued interest, and repayments received."
           actionLabel="+ Record Lent Loan"
           actionVariant="lent"
-          onAction={() => router.push('/add-loan?direction=LENT')}
+          onAction={!isOnline?undefined:() => router.push('/add-loan?direction=LENT')}
         />
       </View>
     );
@@ -39,6 +40,7 @@ export default function LentLoansScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner/>
       <Card style={styles.heroCard}>
         <Badge label={`Receivables · ${kpis.lentCount}`} tone="lent" />
         <Text
@@ -57,7 +59,7 @@ export default function LentLoansScreen() {
         </View>
       </Card>
 
-      <Button
+      <Button disabled={!isOnline}
         label="+ Record Lent Loan"
         variant="lent"
         onPress={() => router.push('/add-loan?direction=LENT')}

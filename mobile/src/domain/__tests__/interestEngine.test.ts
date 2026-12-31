@@ -11,7 +11,7 @@ import {
   allocatePaymentWaterfall,
   computeLoanPosition,
   validateRepaymentAgainstPosition,
-} from '../interestEngine.ts';
+} from './interestEngine.ts';
 import {
   amountToWordsINR,
   formatINR,

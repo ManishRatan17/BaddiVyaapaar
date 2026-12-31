@@ -1,5 +1,5 @@
-import type { AccountRecord } from '../db/types.ts';
-import type { PaymentMethod } from './types.ts';
+import type { AccountRecord } from '../../db/types.ts';
+import type { PaymentMethod } from '../types.ts';
 
 export type EligibleAccountType = 'CASH' | 'BANK' | 'UPI';
 

@@ -1,3 +1,4 @@
+import {validateRatePeriodChange} from './legacyRate.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -11,7 +12,7 @@ import {
   isLargeAmount,
   validateIndianPhone,
   validateInterestRate,
-  validateRatePeriodChange,
+
 } from '../validations.ts';
 
 describe('app-wide validations', () => {

@@ -36,7 +36,7 @@ import {
 } from '@/src/domain/format';
 import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
-import { validateRatePeriodChange } from '@/src/domain/validations';
+import { validateInterestRate } from '@/src/domain/validations';
 import type { RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 import { getTodayLocalDate } from '@/src/utils/id';
@@ -68,7 +68,7 @@ export default function LoanDetailScreen() {
   const palette = usePalette();
   const { showToast } = useToast();
   const {
-    isOnline,
+    isOnline,kpis,
     getLoanSummary,
     changeInterestRate,
   } = useLedger();
@@ -80,7 +80,7 @@ export default function LoanDetailScreen() {
   // Change Interest Rate
   const [newRate, setNewRate] = useState('');
   const [newRatePeriod, setNewRatePeriod] = useState<RatePeriod>('MONTHLY');
-  const [newRateDate, setNewRateDate] = useState(getTodayLocalDate());
+  const [newRateDate, setNewRateDate] = useState(kpis.asOfDate);
   const [newRateReason, setNewRateReason] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -110,7 +110,7 @@ export default function LoanDetailScreen() {
   const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
     a.effectiveFrom.localeCompare(b.effectiveFrom)
   );
-  const activeRate = sortedRatePeriods[sortedRatePeriods.length - 1];
+  const activeRate = sortedRatePeriods.filter(r=>r.effectiveFrom<=position.asOfDate).at(-1);
 
   const reversedIds = new Set(
     events
@@ -194,6 +194,7 @@ export default function LoanDetailScreen() {
       `BaddiVyaapaar Loan Statement`,
       `Person: ${person.name}`,
       `Type: ${isLent ? 'Money Lent' : 'Money Borrowed'}${settled ? ' (Settled)' : ''}`,
+      `Calculated through ${position.asOfDate}`,
       `Start Date: ${formatPrettyDate(loan.startDate)}${monthsText ? ` (${monthsText})` : ''}`,
       `Interest Rate: ${rateText}`,
       ``,
@@ -256,26 +257,7 @@ export default function LoanDetailScreen() {
     try {
       parseLocalDate(newRateDate);
       const ratePpm = percentToRatePpm(newRate);
-      const check = validateRatePeriodChange({
-        terms: {
-          id: loan.id,
-          direction: loan.direction,
-          currency: loan.currency,
-          agreedPrincipalPaise: loan.agreedPrincipalPaise,
-          interestMethod: loan.interestMethod,
-          dayCountConvention: loan.dayCountConvention,
-          calendarMonthProration: loan.calendarMonthProration,
-          includeStartDate: loan.includeStartDate,
-          ratePeriods,
-        },
-        startDate: loan.startDate,
-        status: loan.status,
-        events,
-        effectiveFrom: newRateDate,
-        ratePpm,
-        ratePeriod: newRatePeriod,
-        asOfDate: position.asOfDate,
-      });
+      const check = validateInterestRate(ratePpm,newRatePeriod);
       if (!check.ok) {
         showToast({
           tone: 'error',
@@ -486,6 +468,7 @@ export default function LoanDetailScreen() {
       ) : (
         <View style={{ gap: Spacing.sm }}>
           <Button
+            disabled={!isOnline}
             label={isLent ? 'Receive Payment' : 'Make Payment'}
             variant={isLent ? 'lent' : 'borrowed'}
             onPress={() =>

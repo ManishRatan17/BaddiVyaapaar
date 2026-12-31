@@ -198,4 +198,10 @@ export const MIGRATIONS: readonly Migration[] = [
     name: 'Owner-scoped balance snapshot',
     sql: 'CREATE TABLE balance_snapshot(id INTEGER PRIMARY KEY CHECK(id=1), report TEXT NOT NULL);',
   },
+  {
+    version:5,
+    name:'Server portfolio and submission receipts',
+    sql: `CREATE TABLE portfolio_snapshot(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL);
+          CREATE TABLE pending_submission(kind TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, PRIMARY KEY(kind,payload));`,
+  },
 ];

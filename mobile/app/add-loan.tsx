@@ -18,6 +18,7 @@ import {
   InlineBanner,
   PaymentModePills,
   UnsavedChangesSheet,
+  CloudStatusBanner,
   usePalette,
   useToast,
 } from '@/components/ui';
@@ -38,7 +39,7 @@ import type {
   RatePeriod,
 } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
-import { getTodayLocalDate } from '@/src/utils/id';
+
 
 function formatLiveIndianInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -59,7 +60,7 @@ export default function AddLoanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ direction?: string; personId?: string }>();
   const palette = usePalette();
-  const { people, isOnline, addLoan } = useLedger();
+  const { people, isOnline, kpis, addLoan } = useLedger();
   const { showToast } = useToast();
   const [showUnsavedSheet, setShowUnsavedSheet] = useState(false);
   const [pendingLoanConfirm, setPendingLoanConfirm] = useState<{
@@ -75,7 +76,7 @@ export default function AddLoanScreen() {
   const [showPersonPicker, setShowPersonPicker] = useState(false);
 
   const [amountRaw, setAmountRaw] = useState('');
-  const [startDate, setStartDate] = useState(getTodayLocalDate());
+  const [startDate, setStartDate] = useState(kpis.asOfDate);
   const [showDateEditor, setShowDateEditor] = useState(false);
   const [maturityDate, setMaturityDate] = useState('');
   const [showMaturityEditor, setShowMaturityEditor] = useState(false);
@@ -146,7 +147,7 @@ export default function AddLoanScreen() {
       return;
     }
     try {
-      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+      assertNotFutureDate(startDate, kpis.asOfDate, 'Disbursement date');
       if (maturityDate.trim().length > 0) {
         assertOnOrAfterDate(
           maturityDate.trim(),
@@ -233,7 +234,7 @@ export default function AddLoanScreen() {
         });
         return;
       }
-      assertNotFutureDate(startDate, getTodayLocalDate(), 'Disbursement date');
+      assertNotFutureDate(startDate, kpis.asOfDate, 'Disbursement date');
       if (maturityDate.trim().length > 0) {
         assertOnOrAfterDate(
           maturityDate.trim(),
@@ -290,6 +291,7 @@ export default function AddLoanScreen() {
           <View style={styles.backIconBtn} />
         </View>
 
+        <CloudStatusBanner/>
         {/* Progress Bar */}
         <View style={[styles.progressTrack, { backgroundColor: subtleBg }]}>
           <View
@@ -483,7 +485,7 @@ export default function AddLoanScreen() {
                     />
                     <Pressable
                       onPress={() => {
-                        setStartDate(getTodayLocalDate());
+                        setStartDate(kpis.asOfDate);
                         setShowDateEditor(false);
                       }}
                       style={[styles.todayChip, { backgroundColor: accentSoft }]}>

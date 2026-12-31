@@ -18,7 +18,7 @@ import { useLedger } from '@/src/state/LedgerContext';
 export default function PeopleScreen() {
   const router = useRouter();
   const palette = usePalette();
-  const { people, lentSummaries, borrowedSummaries } = useLedger();
+  const { people, isOnline, portfolio } = useLedger();
   const [search, setSearch] = useState('');
 
   const filtered = useMemo(() => {
@@ -27,38 +27,10 @@ export default function PeopleScreen() {
     return people.filter((p) => p.name.toLowerCase().includes(q));
   }, [people, search]);
 
-  const totalsByPerson = useMemo(() => {
-    const map = new Map<
-      string,
-      { lentTotal: bigint; borrowedTotal: bigint; loanCount: number }
-    >();
-    for (const s of lentSummaries) {
-      const prev = map.get(s.person.id) ?? {
-        lentTotal: 0n,
-        borrowedTotal: 0n,
-        loanCount: 0,
-      };
-      prev.lentTotal += s.position.totalOutstandingPaise;
-      prev.loanCount += 1;
-      map.set(s.person.id, prev);
-    }
-    for (const s of borrowedSummaries) {
-      const prev = map.get(s.person.id) ?? {
-        lentTotal: 0n,
-        borrowedTotal: 0n,
-        loanCount: 0,
-      };
-      prev.borrowedTotal += s.position.totalOutstandingPaise;
-      prev.loanCount += 1;
-      map.set(s.person.id, prev);
-    }
-    return map;
-  }, [lentSummaries, borrowedSummaries]);
-
   const renderPerson = ({ item: person, index }: { item: PersonRecord; index: number }) => {
-    const stats = totalsByPerson.get(person.id) ?? {
-      lentTotal: 0n,
-      borrowedTotal: 0n,
+    const stats = portfolio?.people[person.id] ?? {
+      lentPaise: 0n,
+      borrowedPaise: 0n,
       loanCount: 0,
     };
     const isFirst = index === 0;
@@ -80,7 +52,8 @@ export default function PeopleScreen() {
             borderBottomRightRadius: isLast ? Radius.xl : 0,
           },
           !isFirst && { borderTopWidth: 1, borderTopColor: palette.border },
-        ]}>
+        ]}
+      >
         <View style={styles.personTop}>
           <View style={[styles.avatar, { backgroundColor: palette.tintSoft }]}>
             <Text style={[styles.avatarText, { color: palette.tint }]}>
@@ -106,22 +79,21 @@ export default function PeopleScreen() {
             style={[
               styles.balanceTile,
               {
-                backgroundColor:
-                  stats.lentTotal > 0n ? palette.lentBg : palette.surfaceSubtle,
-                borderColor: stats.lentTotal > 0n ? palette.lent : palette.border,
+                backgroundColor: stats.lentPaise > 0n ? palette.lentBg : palette.surfaceSubtle,
+                borderColor: stats.lentPaise > 0n ? palette.lent : palette.border,
               },
-            ]}>
-            <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
-              Owes Me
-            </Text>
+            ]}
+          >
+            <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>Owes Me</Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[
                 styles.balanceValue,
-                { color: stats.lentTotal > 0n ? palette.lent : palette.textMuted },
-              ]}>
-              {formatINR(stats.lentTotal)}
+                { color: stats.lentPaise > 0n ? palette.lent : palette.textMuted },
+              ]}
+            >
+              {formatINR(stats.lentPaise)}
             </Text>
           </View>
 
@@ -130,25 +102,23 @@ export default function PeopleScreen() {
               styles.balanceTile,
               {
                 backgroundColor:
-                  stats.borrowedTotal > 0n ? palette.borrowedBg : palette.surfaceSubtle,
-                borderColor:
-                  stats.borrowedTotal > 0n ? palette.borrowed : palette.border,
+                  stats.borrowedPaise > 0n ? palette.borrowedBg : palette.surfaceSubtle,
+                borderColor: stats.borrowedPaise > 0n ? palette.borrowed : palette.border,
               },
-            ]}>
-            <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
-              I Owe
-            </Text>
+            ]}
+          >
+            <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>I Owe</Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               style={[
                 styles.balanceValue,
                 {
-                  color:
-                    stats.borrowedTotal > 0n ? palette.borrowed : palette.textMuted,
+                  color: stats.borrowedPaise > 0n ? palette.borrowed : palette.textMuted,
                 },
-              ]}>
-              {formatINR(stats.borrowedTotal)}
+              ]}
+            >
+              {formatINR(stats.borrowedPaise)}
             </Text>
           </View>
         </View>
@@ -175,6 +145,7 @@ export default function PeopleScreen() {
           ]}
         />
         <Button
+          disabled={!isOnline}
           label="+ Add"
           onPress={() => router.push('/add-person')}
           style={styles.addBtn}
@@ -190,14 +161,14 @@ export default function PeopleScreen() {
         title="No people added yet"
         description="A person can be a borrower, a lender, or both. Separate obligations always stay crystal clear."
         actionLabel="+ Add Person"
-        onAction={() => router.push('/add-person')}
+        onAction={isOnline ? () => router.push('/add-person') : undefined}
       />
     ) : (
       <GhostPillNotice
         title="Person Not Found"
         subtitle={`No contact matches "${search.trim()}"`}
         actionLabel="+ Add Person"
-        onAction={() => router.push('/add-person')}
+        onAction={isOnline ? () => router.push('/add-person') : undefined}
       />
     );
 

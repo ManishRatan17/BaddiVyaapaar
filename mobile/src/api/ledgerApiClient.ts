@@ -125,7 +125,13 @@ export interface ServerAccountReconciliationRow {
 }
 
 export interface ServerAccountReconciliationResponse {
-  balances: Array<Pick<ServerAccountReconciliationRow,'accountType'|'currentBalancePaise'|'receivedPaise'|'paidPaise'|'openingPaise'>>;
+  combinedPaise: string;
+  balances: Array<
+    Pick<
+      ServerAccountReconciliationRow,
+      'accountType' | 'currentBalancePaise' | 'receivedPaise' | 'paidPaise' | 'openingPaise'
+    >
+  >;
   accounts: ServerAccountReconciliationRow[];
   totals: {
     openingPaise: string;
@@ -175,20 +181,22 @@ export interface CreatePersonPayload {
   notes?: string;
 }
 
-
 export interface CreateLoanPayload {
   personId: string;
   direction: Direction;
   paymentMethod: PaymentMethod;
   effectiveDate: LocalDate;
   amountPaise: string;
-  monthlyRatePpm: string;
+  monthlyRatePpm?: string;
+  ratePpm?: string;
+  ratePeriod?: RatePeriod;
   maturityDate?: LocalDate | null;
   referenceNo?: string;
   note?: string;
 }
 
 export interface CreateRatePeriodPayload {
+  expectedVersion: number;
   effectiveFrom: LocalDate;
   ratePpm: string;
   ratePeriod: RatePeriod;
@@ -238,6 +246,12 @@ function errorMessageForCode(code: string, status: number): string {
       return 'This loan was updated on another device. Refresh and try again.';
     case 'LOAN_CLOSED':
       return 'This loan is already settled or closed.';
+    case 'DUPLICATE_RATE_PERIOD':
+      return 'A rate already exists for this date.';
+    case 'BACKDATED_RATE_CHANGE':
+      return 'This rate change would affect later payments. Choose a later date.';
+    case 'INVALID_RATE_DATE':
+      return 'Choose a date on or after the start of this loan.';
     case 'BACKDATED_PAYMENT':
       return 'Payment date cannot be earlier than the latest loan transaction.';
     case 'OVERPAYMENT':
@@ -396,12 +410,125 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
       snapshot?: string,
     ): Promise<ServerAccountReconciliationResponse> {
       return request<ServerAccountReconciliationResponse>(
-        '/api/v1/reports/accounts' +
-          (snapshot ? '?snapshot=' + encodeURIComponent(snapshot) : ''),
+        '/api/v1/reports/accounts' + (snapshot ? '?snapshot=' + encodeURIComponent(snapshot) : ''),
       );
     },
 
-    async fetchSnapshot(): Promise<CloudSnapshot> {
+    submission(idempotencyKey: string) {
+      return request<{ result: { id: string } | null }>('/api/v1/submission', { idempotencyKey });
+    },
+    previewPayment(
+      loanId: string,
+      body: { expectedVersion: number; effectiveDate: string; amountPaise: string },
+    ) {
+      return request<{
+        interestPaise: string;
+        principalPaise: string;
+        remainingPaise: string;
+        version: string;
+      }>('/api/v1/loans/' + encodeURIComponent(loanId) + '/repayments/preview', {
+        method: 'POST',
+        body,
+      });
+    },
+    async portfolio(snapshot: string, since?: string) {
+      const view = await request<{
+        base?: string;
+        snapshot: string;
+        people: Record<string, unknown>;
+        activity: Record<string, Record<string, unknown>>;
+        accounts: ServerAccountReconciliationResponse;
+        positions: Record<string, unknown>;
+        kpis: { asOfDate: string };
+        months: unknown;
+        reports: unknown;
+      }>(
+        '/api/v1/portfolio?snapshot=' +
+          encodeURIComponent(snapshot) +
+          (since ? '&since=' + encodeURIComponent(since) : ''),
+      );
+      if (
+        view.snapshot !== snapshot ||
+        !view.accounts?.balances ||
+        !view.accounts.combinedPaise ||
+        !view.people ||
+        !view.activity ||
+        !view.positions ||
+        !view.kpis?.asOfDate ||
+        !view.months ||
+        !view.reports ||
+        !view.accounts
+      )
+        throw Error('Incomplete server portfolio');
+      return view;
+    },
+    async fetchDelta(previous: string): Promise<CloudSnapshot | null> {
+      const { snapshot } = await freshness();
+      const cursor = previous.split('.')[1];
+      if (!cursor || cursor === 'empty' || previous.split('.')[0] !== snapshot.split('.')[0])
+        return null;
+      const feed = await request<{
+        hasMore: boolean;
+        nextCursor: string;
+        items: Array<{
+          operation: string;
+          resource: string;
+          entityId: string;
+          payload: Record<string, string>;
+        }>;
+      }>('/api/v1/changes?limit=100&cursor=' + encodeURIComponent(cursor));
+      if (feed.hasMore || feed.nextCursor !== snapshot.split('.')[1] || feed.items.length > 40)
+        return null;
+      const keys = {
+        people: new Set<string>(),
+        accounts: new Set<string>(),
+        loans: new Set<string>(),
+        transactions: new Set<string>(),
+      };
+      for (const e of feed.items) {
+        if (e.operation !== 'upsert' || !e.payload) return null;
+        if (e.resource === 'loan_rate_periods') keys.loans.add(e.payload.loan_id);
+        else if (e.resource === 'transaction_allocations') {
+          keys.transactions.add(e.payload.transaction_id);
+          keys.loans.add(e.payload.loan_id);
+        } else if (
+          e.resource === 'transactions' ||
+          e.resource === 'accounts' ||
+          e.resource === 'loans' ||
+          e.resource === 'people'
+        )
+          keys[e.resource].add(e.entityId);
+        else return null;
+      }
+      const details = <T>(resource: keyof typeof keys) =>
+        Promise.all(
+          [...keys[resource]].map((id) =>
+            request<T>(
+              '/api/v1/' +
+                resource +
+                '/' +
+                encodeURIComponent(id) +
+                '?snapshot=' +
+                encodeURIComponent(snapshot),
+            ),
+          ),
+        );
+      const [people, accounts, loans, transactions] = await Promise.all([
+        details<ServerPerson>('people'),
+        details<ServerAccount>('accounts'),
+        details<ServerLoan>('loans'),
+        details<ServerTransaction>('transactions'),
+      ]);
+      return {
+        people,
+        accounts,
+        loans,
+        transactions,
+        snapshot,
+        syncedAtUtc: new Date().toISOString(),
+      };
+    },
+    async fetchSnapshot(skipReports = false): Promise<CloudSnapshot> {
       for (let attempt = 0; ; attempt++) {
         const { snapshot } = await freshness();
         if (!snapshot) throw Error('Missing ledger snapshot');
@@ -411,9 +538,11 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
             fetchAllPages<ServerAccount>('accounts', snapshot),
             fetchAllPages<ServerLoan>('loans', snapshot),
             fetchAllPages<ServerTransaction>('transactions', snapshot),
-            request<ServerReportResponse>(
-              '/api/v1/reports?limit=100&offset=0&snapshot=' + encodeURIComponent(snapshot),
-            ),
+            skipReports
+              ? undefined
+              : request<ServerReportResponse>(
+                  '/api/v1/reports?limit=100&offset=0&snapshot=' + encodeURIComponent(snapshot),
+                ),
           ]);
           return {
             people,
@@ -425,8 +554,7 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
             snapshot,
           };
         } catch (e) {
-          if (!(e instanceof ApiError) || e.code !== 'SNAPSHOT_CHANGED' || attempt >= 2)
-            throw e;
+          if (!(e instanceof ApiError) || e.code !== 'SNAPSHOT_CHANGED' || attempt >= 2) throw e;
         }
       }
     },
@@ -456,7 +584,7 @@ export function createLedgerApiClient(config: LedgerApiClientConfig) {
     async addRatePeriod(
       loanId: string,
       payload: CreateRatePeriodPayload,
-      idempotencyKey: string
+      idempotencyKey: string,
     ): Promise<{
       id: string;
       loanId: string;

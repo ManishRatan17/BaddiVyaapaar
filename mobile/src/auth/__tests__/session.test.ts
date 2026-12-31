@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it as test } from 'node:test';
 import { createSessionClient } from '../sessionClient.ts';
 import { createMemorySessionStore } from '../sessionStore.ts';
-import { computeLoanPosition } from '../../domain/interestEngine.ts';
+import { computeLoanPosition } from '../../domain/__tests__/interestEngine.ts';
 import { createLedgerApiClient } from '../../api/ledgerApiClient.ts';
 
 test('session survives restart, parallel reads rotate once, logout clears and invalidates the old owner', async () => {

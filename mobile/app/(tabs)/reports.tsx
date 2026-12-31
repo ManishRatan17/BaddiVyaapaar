@@ -15,18 +15,14 @@ import {
 } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
-import {
-  buildLedgerReport,
-  formatShareableSummary,
-  generateLedgerCsv,
-} from '@/src/domain/reports';
+import { formatShareableSummary, generateLedgerCsv } from '@/src/domain/reports';
 import { useLedger } from '@/src/state/LedgerContext';
 
 export default function ReportsScreen() {
   const router = useRouter();
   const palette = usePalette();
   const { showToast } = useToast();
-  const { lentSummaries, borrowedSummaries, kpis } = useLedger();
+  const { lentSummaries, borrowedSummaries, portfolio, kpis } = useLedger();
   const [fyFilter, setFyFilter] = useState<string>('ALL');
   const [exportError, setExportError] = useState<{
     title: string;
@@ -44,25 +40,29 @@ export default function ReportsScreen() {
         position: s.position,
         events: s.events,
       })),
-    [lentSummaries, borrowedSummaries]
+    [lentSummaries, borrowedSummaries],
   );
 
-  const report = useMemo(
-    () => buildLedgerReport(reportLoans, fyFilter),
-    [reportLoans, fyFilter]
-  );
+  const report = portfolio?.reports[fyFilter] ?? portfolio?.reports.ALL;
 
   const filterOptions = useMemo(
     () => [
       { value: 'ALL', label: 'All Time' },
-      ...report.availableFys.slice(0, 2).map((fy) => ({
+      ...(report?.availableFys ?? []).map((fy) => ({
         value: fy,
         label: fy.replace('FY ', ''),
       })),
     ],
-    [report.availableFys]
+    [report?.availableFys],
   );
 
+  if (!report)
+    return (
+      <View style={{ padding: 24 }}>
+        <CloudStatusBanner />
+        <Text style={{ color: palette.text }}>Connect to download your reports.</Text>
+      </View>
+    );
   const handleShareSummary = async () => {
     setExportError(null);
     try {
@@ -106,7 +106,8 @@ export default function ReportsScreen() {
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}>
+      showsVerticalScrollIndicator={false}
+    >
       <CloudStatusBanner />
       <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
         <View style={{ flex: 1 }}>
@@ -131,11 +132,7 @@ export default function ReportsScreen() {
       </Text>
 
       {filterOptions.length > 1 ? (
-        <SegmentedControl
-          options={filterOptions}
-          value={fyFilter}
-          onChange={setFyFilter}
-        />
+        <SegmentedControl options={filterOptions} value={fyFilter} onChange={setFyFilter} />
       ) : null}
 
       {/* Cash Basis Hero */}
@@ -152,12 +149,10 @@ export default function ReportsScreen() {
           style={[
             styles.heroAmount,
             {
-              color:
-                report.netInterestCashFlowPaise >= 0n
-                  ? palette.text
-                  : palette.danger,
+              color: report.netInterestCashFlowPaise >= 0n ? palette.text : palette.danger,
             },
-          ]}>
+          ]}
+        >
           {formatINR(report.netInterestCashFlowPaise)}
         </Text>
 
@@ -172,17 +167,13 @@ export default function ReportsScreen() {
           </Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Interest Paid
-          </Text>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>Interest Paid</Text>
           <Text style={[styles.kvVal, { color: palette.borrowed }]}>
             {formatINR(report.interestPaidPaise)}
           </Text>
         </View>
         <View style={styles.kvRow}>
-          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>
-            Money Lent / Recovered
-          </Text>
+          <Text style={[styles.kvLabel, { color: palette.textMuted }]}>Money Lent / Recovered</Text>
           <Text style={[styles.kvValDark, { color: palette.text }]}>
             {formatINR(report.principalDisbursedPaise)} /{' '}
             {formatINR(report.principalRecoveredPaise)}
@@ -193,8 +184,7 @@ export default function ReportsScreen() {
             Money Borrowed / Repaid
           </Text>
           <Text style={[styles.kvValDark, { color: palette.text }]}>
-            {formatINR(report.principalBorrowedPaise)} /{' '}
-            {formatINR(report.principalRepaidPaise)}
+            {formatINR(report.principalBorrowedPaise)} / {formatINR(report.principalRepaidPaise)}
           </Text>
         </View>
       </Card>
@@ -202,9 +192,7 @@ export default function ReportsScreen() {
       {/* Outstanding Balances */}
       <Card>
         <View style={styles.cardHeader}>
-          <Text style={[styles.sectionTitle, { color: palette.text }]}>
-            Outstanding Balances
-          </Text>
+          <Text style={[styles.sectionTitle, { color: palette.text }]}>Outstanding Balances</Text>
           <Badge label="Stock" tone="neutral" />
         </View>
         <View style={styles.kvRow}>
@@ -229,7 +217,8 @@ export default function ReportsScreen() {
             Accrued Receivable (Unpaid)
           </Text>
           <Text style={[styles.kvValDark, { color: palette.text }]}>
-            {formatINR(report.accruedReceivablePaise)} ({formatINR(report.unpaidReceivableInterestPaise)})
+            {formatINR(report.accruedReceivablePaise)} (
+            {formatINR(report.unpaidReceivableInterestPaise)})
           </Text>
         </View>
         <View style={styles.kvRow}>
@@ -257,12 +246,7 @@ export default function ReportsScreen() {
       />
       <View style={styles.exportRow}>
         <Button label="Share Summary" onPress={handleShareSummary} style={{ flex: 1 }} />
-        <Button
-          label="Export CSV"
-          variant="outline"
-          onPress={handleShareCsv}
-          style={{ flex: 1 }}
-        />
+        <Button label="Export CSV" variant="outline" onPress={handleShareCsv} style={{ flex: 1 }} />
       </View>
     </ScrollView>
   );

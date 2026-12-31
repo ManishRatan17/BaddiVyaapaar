@@ -12,7 +12,7 @@ export default function AccountsScreen() {
   const palette = usePalette();
   const { accountReconciliation: report, isSyncing, refresh } = useLedger();
   const balances = report?.balances;
-  const total = balances?.reduce((sum, row) => sum + BigInt(row.currentBalancePaise), 0n);
+  const total = report?.combinedPaise!==undefined?BigInt(report.combinedPaise):undefined;
   return (
     <ScrollView style={{backgroundColor:palette.background}} contentContainerStyle={styles.content}>
       <CloudStatusBanner />

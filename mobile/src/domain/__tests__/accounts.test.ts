@@ -6,7 +6,7 @@ import {
   filterEligibleAccounts,
   paymentModeToAccountType,
   resolveAccountForPaymentMode,
-} from '../accounts.ts';
+} from './accounts.ts';
 
 function makeAccount(overrides: Partial<AccountRecord> & Pick<AccountRecord, 'id' | 'name' | 'type'>): AccountRecord {
   return {

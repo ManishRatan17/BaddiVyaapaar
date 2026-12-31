@@ -157,7 +157,7 @@ export function createRepositories(db: SqlExecutor) {
   const outbox = {
     async countLegacyPending(): Promise<number> {
       const row = await db.get<{ cnt: number }>(
-        "SELECT COUNT(*) AS cnt FROM sync_outbox WHERE status IN ('PENDING', 'FAILED');"
+        "SELECT COUNT(*) AS cnt FROM sync_outbox WHERE status IN ('PENDING', 'FAILED');",
       );
       return Number(row?.cnt ?? 0);
     },
@@ -177,7 +177,7 @@ export function createRepositories(db: SqlExecutor) {
          WHERE status IN ('PENDING', 'FAILED')
          ORDER BY created_at_utc ASC
          LIMIT ?;`,
-        [limit]
+        [limit],
       );
       return rows.map((r) => ({
         id: r.id,
@@ -189,49 +189,8 @@ export function createRepositories(db: SqlExecutor) {
         createdAtUtc: r.created_at_utc,
       }));
     },
-
-    async markSent(ids: readonly string[]): Promise<void> {
-      for (const id of ids) {
-        await db.run(
-          `UPDATE sync_outbox SET status = 'SENT', attempts = attempts + 1 WHERE id = ?;`,
-          [id]
-        );
-      }
-    },
-
-    async markFailed(ids: readonly string[]): Promise<void> {
-      for (const id of ids) {
-        await db.run(
-          `UPDATE sync_outbox SET status = 'FAILED', attempts = attempts + 1 WHERE id = ?;`,
-          [id]
-        );
-      }
-    },
   };
-
   const people = {
-    async create(input: CreatePersonInput): Promise<PersonRecord> {
-      const ts = nowUtc();
-      await db.withTransaction(async (tx) => {
-        await tx.run(
-          `INSERT INTO people (id, name, phone, address, notes, archived, created_at_utc, updated_at_utc)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?);`,
-          [
-            input.id,
-            input.name.trim(),
-            input.phone ?? null,
-            input.address ?? null,
-            input.notes ?? null,
-            ts,
-            ts,
-          ]
-        );
-      });
-      const created = await this.getById(input.id);
-      if (!created) throw new Error('Failed to load newly created person.');
-      return created;
-    },
-
     async getById(id: string): Promise<PersonRecord | null> {
       const row = await db.get<PersonRow>('SELECT * FROM people WHERE id = ?;', [id]);
       return row ? mapPerson(row) : null;
@@ -250,165 +209,30 @@ export function createRepositories(db: SqlExecutor) {
       const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
       const rows = await db.all<PersonRow>(
         `SELECT * FROM people ${where} ORDER BY name ASC;`,
-        params
+        params,
       );
       return rows.map(mapPerson);
     },
-
-    async softDelete(id: string): Promise<void> {
-      const ts = nowUtc();
-      await db.withTransaction(async (tx) => {
-        await tx.run(
-          `UPDATE people
-           SET archived = 1, deleted_at_utc = ?, updated_at_utc = ?, version = version + 1
-           WHERE id = ? AND deleted_at_utc IS NULL;`,
-          [ts, ts, id]
-        );
-        const updated = await tx.get<PersonRow>('SELECT * FROM people WHERE id = ?;', [id]);
-        if (updated) {
-          await tx.run(
-            `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
-             VALUES (?, 'local', 'SOFT_DELETE', 'person', ?, 'Archived/soft-deleted', ?);`,
-            [`audit-del-person-${id}-${ts}`, id, ts]
-          );
-        }
-      });
-    },
   };
-
   const accounts = {
-    async create(input: CreateAccountInput): Promise<AccountRecord> {
-      const ts = nowUtc();
-      await db.withTransaction(async (tx) => {
-        await tx.run(
-          `INSERT INTO accounts (
-            id, name, type, opening_balance_paise, archived, deleted_at_utc,
-            version, created_at_utc, updated_at_utc
-          ) VALUES (?, ?, ?, ?, 0, NULL, 1, ?, ?);`,
-          [input.id, input.name.trim(), input.type, input.openingBalancePaise.toString(), ts, ts]
-        );
-      });
-      const created = await this.getById(input.id);
-      if (!created) throw new Error('Failed to load newly created account.');
-      return created;
-    },
-
     async getById(id: string): Promise<AccountRecord | null> {
-      const row = await db.get<AccountRow>('SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts WHERE id = ?;', [id]);
+      const row = await db.get<AccountRow>(
+        'SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts WHERE id = ?;',
+        [id],
+      );
       return row ? mapAccount(row) : null;
     },
 
     async list(includeArchived = false): Promise<AccountRecord[]> {
       const where = includeArchived ? '' : 'WHERE archived = 0 AND deleted_at_utc IS NULL';
       const rows = await db.all<AccountRow>(
-        `SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts ${where} ORDER BY name ASC;`
+        `SELECT *,CAST(opening_balance_paise AS TEXT) AS exact_opening FROM accounts ${where} ORDER BY name ASC;`,
       );
       return rows.map(mapAccount);
     },
   };
 
   const ledger = {
-    /**
-     * Atomically post an immutable transaction, its allocations, and an audit event.
-     * Returns `{ posted: false, existingId }` if `idempotencyKey` was already processed.
-     */
-    async postTransaction(
-      input: PostTransactionInput,
-      executor: SqlExecutor = db,
-      inTransaction = false
-    ): Promise<{ posted: boolean; eventId: string }> {
-      if (input.type === 'REVERSAL' && !input.reversesEventId) {
-        throw new Error('REVERSAL transactions must specify reversesEventId.');
-      }
-      if (input.type !== 'REVERSAL' && input.reversesEventId) {
-        throw new Error('Only REVERSAL transactions may specify reversesEventId.');
-      }
-      if (input.type === 'REVERSAL' && input.allocations.length > 0) {
-        throw new Error('REVERSAL transactions cannot contain allocations.');
-      }
-
-      let allocationSumPaise = 0n;
-      for (const alloc of input.allocations) {
-        if (alloc.amountPaise < 0n) {
-          throw new Error('Negative allocation amounts are forbidden.');
-        }
-        allocationSumPaise += alloc.amountPaise;
-      }
-
-      const totalAmountPaise = input.totalAmountPaise ?? allocationSumPaise;
-      if (totalAmountPaise !== allocationSumPaise) {
-        throw new Error(
-          `Allocation mismatch: expected total ${totalAmountPaise} paise, got ${allocationSumPaise} paise.`
-        );
-      }
-
-      const execute = async (tx: SqlExecutor) => {
-        const existing = await tx.get<{ id: string }>(
-          'SELECT id FROM transactions WHERE idempotency_key = ?;',
-          [input.idempotencyKey]
-        );
-        if (existing) {
-          return { posted: false, eventId: existing.id };
-        }
-
-        const ts = nowUtc();
-        await tx.run(
-          `INSERT INTO transactions (
-            id, idempotency_key, event_type, effective_date, recorded_at_utc,
-            total_amount_paise, payment_method, reference_no, note, source_device, reverses_event_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            input.id,
-            input.idempotencyKey,
-            input.type,
-            input.effectiveDate,
-            ts,
-            totalAmountPaise.toString(),
-            input.paymentMethod ?? null,
-            input.referenceNo ?? null,
-            input.note ?? null,
-            input.sourceDevice ?? 'local',
-            input.reversesEventId ?? null,
-          ]
-        );
-
-        for (const alloc of input.allocations) {
-          await tx.run(
-            `INSERT INTO transaction_allocations (
-              id, transaction_id, loan_id, account_id, component, amount_paise
-            ) VALUES (?, ?, ?, ?, ?, ?);`,
-            [
-              alloc.id,
-              input.id,
-              alloc.loanId,
-              alloc.accountId ?? null,
-              alloc.component,
-              alloc.amountPaise.toString(),
-            ]
-          );
-        }
-
-        await tx.run(
-          `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
-           VALUES (?, ?, ?, ?, ?, ?, ?);`,
-          [
-            `audit-${input.id}`,
-            input.sourceDevice ?? 'local',
-            input.type,
-            'transaction',
-            input.id,
-            input.note ?? null,
-            ts,
-          ]
-        );
-
-        return { posted: true, eventId: input.id };
-      };
-
-      // Avoid nested transactions when called inside an active transaction (e.g. loans.create()).
-      return inTransaction ? execute(executor) : executor.withTransaction(execute);
-    },
-
     async listEventsForLoan(loanId: string): Promise<LedgerEvent[]> {
       const txRows = await db.all<TransactionRow>(
         `SELECT DISTINCT t.id, t.event_type, t.effective_date, t.recorded_at_utc,
@@ -420,7 +244,7 @@ export function createRepositories(db: SqlExecutor) {
               SELECT DISTINCT transaction_id FROM transaction_allocations WHERE loan_id = ?
             )
          ORDER BY t.effective_date ASC, t.recorded_at_utc ASC;`,
-        [loanId, loanId]
+        [loanId, loanId],
       );
 
       if (txRows.length === 0) return [];
@@ -429,7 +253,7 @@ export function createRepositories(db: SqlExecutor) {
         `SELECT transaction_id, loan_id, component, CAST(amount_paise AS TEXT) AS amount_paise
          FROM transaction_allocations
          WHERE loan_id = ?;`,
-        [loanId]
+        [loanId],
       );
 
       const allocsByTx = new Map<string, LedgerAllocation[]>();
@@ -458,122 +282,20 @@ export function createRepositories(db: SqlExecutor) {
   };
 
   const loans = {
-    async create(input: CreateLoanInput): Promise<LoanRecord> {
-      const ts = nowUtc();
-      await db.withTransaction(async (tx) => {
-        await tx.run(
-          `INSERT INTO loans (
-            id, person_id, direction, status, currency, agreed_principal_paise,
-            interest_method, day_count_convention, include_start_date,
-            start_date, maturity_date, notes, created_at_utc, updated_at_utc
-          ) VALUES (?, ?, ?, 'ACTIVE', 'INR', ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            input.id,
-            input.personId,
-            input.direction,
-            input.agreedPrincipalPaise.toString(),
-            input.interestMethod,
-            input.dayCountConvention,
-            input.includeStartDate === false ? 0 : 1,
-            input.startDate,
-            input.maturityDate ?? null,
-            input.notes ?? null,
-            ts,
-            ts,
-          ]
-        );
-
-        await tx.run(
-          `INSERT INTO loan_rate_periods (id, loan_id, effective_from, rate_ppm, rate_period, created_at_utc)
-           VALUES (?, ?, ?, ?, ?, ?);`,
-          [
-            input.ratePeriodId,
-            input.id,
-            input.startDate,
-            input.initialRatePpm.toString(),
-            input.initialRatePeriod,
-            ts,
-          ]
-        );
-
-        if (input.initialDisbursement) {
-          const d = input.initialDisbursement;
-          await ledger.postTransaction(
-            {
-              id: d.eventId,
-              idempotencyKey: d.idempotencyKey,
-              type: d.isOpeningBalance ? 'OPENING_BALANCE' : 'DISBURSEMENT',
-              effectiveDate: d.effectiveDate,
-              paymentMethod: d.paymentMethod,
-              referenceNo: d.referenceNo,
-              allocations: [
-                {
-                  id: `alloc-${d.eventId}-principal`,
-                  loanId: input.id,
-                  accountId: d.accountId,
-                  component: 'PRINCIPAL',
-                  amountPaise: d.amountPaise,
-                },
-              ],
-            },
-            tx,
-            true
-          );
-        }
-      });
-
-      const created = await this.getById(input.id);
-      if (!created) throw new Error('Failed to load newly created loan.');
-      return created;
-    },
-
     async getById(id: string): Promise<LoanRecord | null> {
-      const row = await db.get<LoanRow>('SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE id = ?;', [id]);
+      const row = await db.get<LoanRow>(
+        'SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE id = ?;',
+        [id],
+      );
       return row ? mapLoan(row) : null;
     },
 
     async listByDirection(direction: LoanRecord['direction']): Promise<LoanRecord[]> {
       const rows = await db.all<LoanRow>(
         'SELECT *,CAST(agreed_principal_paise AS TEXT) AS exact_principal FROM loans WHERE direction = ? ORDER BY start_date DESC;',
-        [direction]
+        [direction],
       );
       return rows.map(mapLoan);
-    },
-
-    async addRatePeriod(params: {
-      id: string;
-      loanId: string;
-      effectiveFrom: string;
-      ratePpm: bigint;
-      ratePeriod: RatePeriodChange['ratePeriod'];
-      reason?: string;
-    }): Promise<void> {
-      const ts = nowUtc();
-      await db.withTransaction(async (tx) => {
-        await tx.run(
-          `INSERT INTO loan_rate_periods (id, loan_id, effective_from, rate_ppm, rate_period, created_at_utc)
-           VALUES (?, ?, ?, ?, ?, ?);`,
-          [
-            params.id,
-            params.loanId,
-            params.effectiveFrom,
-            params.ratePpm.toString(),
-            params.ratePeriod,
-            ts,
-          ]
-        );
-        await tx.run(
-          `INSERT INTO audit_events (id, actor, action, entity_type, entity_id, reason, created_at_utc)
-           VALUES (?, ?, 'RATE_CHANGE', 'loan', ?, ?, ?);`,
-          [
-            `audit-${params.id}`,
-            'local',
-            params.loanId,
-            params.reason ?? `Rate changed effective ${params.effectiveFrom}`,
-            ts,
-          ]
-        );
-      });
     },
 
     async getTerms(loanId: string): Promise<LoanTerms | null> {
@@ -585,7 +307,7 @@ export function createRepositories(db: SqlExecutor) {
          FROM loan_rate_periods
          WHERE loan_id = ?
          ORDER BY effective_from ASC;`,
-        [loanId]
+        [loanId],
       );
 
       return {
@@ -607,4 +329,55 @@ export function createRepositories(db: SqlExecutor) {
   };
 
   return { people, accounts, loans, ledger, outbox };
+}
+
+export async function readLoanDetails(db: SqlExecutor) {
+  const [events, allocations, rates] = await Promise.all([
+    db.all<TransactionRow>(
+      'SELECT id,event_type,effective_date,recorded_at_utc,reverses_event_id,payment_method,reference_no,note FROM transactions ORDER BY effective_date,recorded_at_utc,id',
+    ),
+    db.all<AllocationRow>(
+      'SELECT transaction_id,loan_id,component,CAST(amount_paise AS TEXT) AS amount_paise FROM transaction_allocations',
+    ),
+    db.all<RatePeriodRow & { loan_id: string }>(
+      'SELECT loan_id,effective_from,CAST(rate_ppm AS TEXT) AS rate_ppm,rate_period FROM loan_rate_periods ORDER BY effective_from',
+    ),
+  ]);
+  const byTx = new Map<string, Map<string, LedgerAllocation[]>>();
+  const byLoan = new Map<string, LedgerEvent[]>();
+  const byRate = new Map<string, RatePeriodChange[]>();
+  for (const r of rates) {
+    const list = byRate.get(r.loan_id) ?? [];
+    list.push({
+      effectiveFrom: r.effective_from,
+      ratePpm: BigInt(r.rate_ppm),
+      ratePeriod: r.rate_period,
+    });
+    byRate.set(r.loan_id, list);
+  }
+  for (const a of allocations) {
+    const loans = byTx.get(a.transaction_id) ?? new Map<string, LedgerAllocation[]>();
+    const list = loans.get(a.loan_id) ?? [];
+    list.push({ loanId: a.loan_id, component: a.component, amountPaise: BigInt(a.amount_paise) });
+    loans.set(a.loan_id, list);
+    byTx.set(a.transaction_id, loans);
+  }
+  for (const t of events) {
+    for (const [id, items] of byTx.get(t.reverses_event_id ?? t.id) ?? []) {
+      const list = byLoan.get(id) ?? [];
+      list.push({
+        id: t.id,
+        type: t.event_type,
+        effectiveDate: t.effective_date,
+        recordedAtUtc: t.recorded_at_utc,
+        paymentMethod: t.payment_method ?? undefined,
+        referenceNo: t.reference_no ?? undefined,
+        note: t.note ?? undefined,
+        reversesEventId: t.reverses_event_id ?? undefined,
+        allocations: t.reverses_event_id ? [] : items,
+      });
+      byLoan.set(id, list);
+    }
+  }
+  return { byLoan, byRate };
 }

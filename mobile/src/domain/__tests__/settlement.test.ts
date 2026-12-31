@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { computeLoanPosition } from '../interestEngine.ts';
+import { computeLoanPosition } from './interestEngine.ts';
 import { percentToRatePpm, rupeesToPaise } from '../money.ts';
-import { deriveLoanStatus, isLoanSettled } from '../settlement.ts';
+import { deriveLoanStatus, isLoanSettled } from './legacySettlement.ts';
 import type { Direction, LedgerEvent, LoanTerms } from '../types.ts';
 
 function makeTerms(direction: Direction): LoanTerms {

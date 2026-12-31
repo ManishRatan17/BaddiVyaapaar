@@ -6,8 +6,8 @@ import {
   daysInMonth,
   parseLocalDate,
   splitByCalendarYear,
-} from './dates.ts';
-import { formatINR } from './money.ts';
+} from '../dates.ts';
+import { formatINR } from '../money.ts';
 import type {
   InterestSegment,
   LedgerEvent,
@@ -18,7 +18,7 @@ import type {
   PaymentWaterfallInput,
   PaymentWaterfallResult,
   RatePeriodChange,
-} from './types.ts';
+} from '../types.ts';
 
 /** 1% = 10_000n, so 100% = 1_000_000n */
 const RATE_DENOMINATOR = 1_000_000n;

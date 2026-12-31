@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { computeLoanPosition } from '../interestEngine.ts';
+import { computeLoanPosition } from './interestEngine.ts';
 import { percentToRatePpm, rupeesToPaise } from '../money.ts';
 import {
   buildLedgerReport,
   buildPeriodAnalytics,
   buildTransactionLog,
-  formatShareableSummary,
-  generateLedgerCsv,
+
   getIsoWeekKey,
-} from '../reports.ts';
+} from './legacyReports.ts';
+import {formatShareableSummary,generateLedgerCsv} from '../reports.ts';
 import type { LedgerEvent, LoanTerms } from '../types.ts';
 
 function makeSampleLoans() {

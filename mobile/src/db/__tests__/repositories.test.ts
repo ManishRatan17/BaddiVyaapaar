@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
-import { computeLoanPosition } from '../../domain/interestEngine.ts';
+import { computeLoanPosition } from '../../domain/__tests__/interestEngine.ts';
 import { percentToRatePpm, rupeesToPaise } from '../../domain/money.ts';
 import { runMigrations } from '../migrate.ts';
-import { createRepositories } from '../repositories.ts';
+import { createRepositories } from './legacyRepositories.ts';
 import type { SqlExecutor, SqlValue } from '../types.ts';
 
 function createInMemoryExecutor(): { executor: SqlExecutor; raw: DatabaseSync } {
@@ -50,7 +50,7 @@ describe('SQLite ledger schema & repositories', () => {
     const first = await runMigrations(executor);
     const second = await runMigrations(executor);
 
-    assert.deepEqual(first, [1, 2, 3, 4]);
+    assert.deepEqual(first, [1, 2, 3, 4, 5]);
     assert.deepEqual(second, []);
   });
 

@@ -24,6 +24,8 @@ export function CloudStatusBanner() {
   const palette = usePalette();
   const {
     ready,
+    portfolio,
+    connectionStatus,
     isOnline,
     isSyncing,
     isStale,
@@ -55,27 +57,27 @@ export function CloudStatusBanner() {
               backgroundColor: !isOnline ? palette.dangerBg : palette.borrowedBg,
               borderColor: !isOnline ? palette.danger : palette.borrowed,
             },
-          ]}>
+          ]}
+        >
           <View style={styles.textCol}>
-            <Text
-              style={[
-                styles.title,
-                { color: !isOnline ? palette.danger : palette.borrowed },
-              ]}>
+            <Text style={[styles.title, { color: !isOnline ? palette.danger : palette.borrowed }]}>
               {isSyncing
                 ? 'Refreshing from cloud…'
-                : !isApiConfigured
-                  ? 'Read-Only Mode — Cloud URL Not Set'
-                  : !isOnline
-                    ? 'Offline — Read-Only Cache'
-                    : 'Cached Data May Be Stale'}
+                : connectionStatus === 'sync-error'
+                  ? 'Refresh failed - read only'
+                  : !isApiConfigured
+                    ? 'Read-Only Mode — Cloud URL Not Set'
+                    : !isOnline
+                      ? 'Offline — Read-Only Cache'
+                      : 'Cached Data May Be Stale'}
             </Text>
             <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
+              {portfolio ? 'Calculated through ' + portfolio.kpis.asOfDate + '  ' : ''}
               {syncError
                 ? `${syncError} · Last synced: ${formatSyncTime(lastSyncedAtUtc)}`
                 : !isOnline
                   ? `Showing cached records (last synced: ${formatSyncTime(
-                      lastSyncedAtUtc
+                      lastSyncedAtUtc,
                     )}). Connect to make changes.`
                   : `Last synced: ${formatSyncTime(lastSyncedAtUtc)}`}
             </Text>
@@ -85,10 +87,9 @@ export function CloudStatusBanner() {
               accessibilityRole="button"
               accessibilityLabel="Retry cloud sync"
               onPress={() => void refreshFromServer()}
-              style={[styles.retryBtn, { borderColor: palette.borderStrong }]}>
-              <Text style={[styles.retryText, { color: palette.text }]}>
-                Retry
-              </Text>
+              style={[styles.retryBtn, { borderColor: palette.borderStrong }]}
+            >
+              <Text style={[styles.retryText, { color: palette.text }]}>Retry</Text>
             </Pressable>
           ) : null}
         </View>
@@ -102,15 +103,16 @@ export function CloudStatusBanner() {
               backgroundColor: palette.borrowedBg,
               borderColor: palette.borrowed,
             },
-          ]}>
+          ]}
+        >
           <View style={styles.textCol}>
             <Text style={[styles.title, { color: palette.borrowed }]}>
-              {legacyPendingCount} Legacy Pending{' '}
-              {legacyPendingCount === 1 ? 'Item' : 'Items'} Preserved
+              {legacyPendingCount} Legacy Pending {legacyPendingCount === 1 ? 'Item' : 'Items'}{' '}
+              Preserved
             </Text>
             <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-              From the retired offline queue. Kept safely on this device and never
-              deleted automatically.
+              From the retired offline queue. Kept safely on this device and never deleted
+              automatically.
             </Text>
           </View>
         </View>

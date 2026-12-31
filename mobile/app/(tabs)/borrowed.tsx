@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
+import { CloudStatusBanner,Badge, Button, Card, EmptyState, SectionHeader, usePalette } from '@/components/ui';
 import { Spacing } from '@/constants/Colors';
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
@@ -10,7 +10,7 @@ import { useLedger } from '@/src/state/LedgerContext';
 export default function BorrowedLoansScreen() {
   const router = useRouter();
   const palette = usePalette();
-  const { borrowedSummaries, kpis } = useLedger();
+  const { borrowedSummaries, isOnline,kpis } = useLedger();
 
   const activeLoans = borrowedSummaries.filter(
     (s) => !isLoanSettled(s.loan.status, s.position)
@@ -22,13 +22,14 @@ export default function BorrowedLoansScreen() {
   if (borrowedSummaries.length === 0) {
     return (
       <View style={[styles.emptyWrap, { backgroundColor: palette.background }]}>
+        <CloudStatusBanner/>
         <EmptyState
           glyph="↙"
           title="No borrowed loans yet"
           description="Keep money you owe clearly separated from money lent. Track principal, interest payable, and repayments."
           actionLabel="+ Record Borrowed Loan"
           actionVariant="borrowed"
-          onAction={() => router.push('/add-loan?direction=BORROWED')}
+          onAction={!isOnline?undefined:() => router.push('/add-loan?direction=BORROWED')}
         />
       </View>
     );
@@ -39,6 +40,7 @@ export default function BorrowedLoansScreen() {
       style={[styles.screen, { backgroundColor: palette.background }]}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+      <CloudStatusBanner/>
       <Card style={styles.heroCard}>
         <Badge label={`Payables · ${kpis.borrowedCount}`} tone="borrowed" />
         <Text
@@ -57,7 +59,7 @@ export default function BorrowedLoansScreen() {
         </View>
       </Card>
 
-      <Button
+      <Button disabled={!isOnline}
         label="+ Record Borrowed Loan"
         variant="borrowed"
         onPress={() => router.push('/add-loan?direction=BORROWED')}

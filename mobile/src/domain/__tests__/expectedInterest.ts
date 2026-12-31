@@ -1,4 +1,4 @@
-import type { Paise, RatePeriod, RatePpm } from './types.ts';
+import type { Paise, RatePeriod, RatePpm } from '../types.ts';
 
 function roundDivHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (numerator <= 0n) return 0n;

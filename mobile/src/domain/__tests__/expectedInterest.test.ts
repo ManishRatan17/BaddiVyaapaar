@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import {
   computeMonthlyInterestPaise,
   computeTotalExpectedMonthlyInterestPaise,
-} from '../expectedInterest.ts';
+} from './expectedInterest.ts';
 import { percentToRatePpm, rupeesToPaise } from '../money.ts';
 
 describe('expected monthly simple interest', () => {

@@ -1,13 +1,7 @@
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   CloudStatusBanner,
@@ -18,56 +12,39 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { useSession } from '@/src/auth/SessionGate';
-import { computeTotalExpectedMonthlyInterestPaise } from '@/src/domain/expectedInterest';
-import {
-  formatMonthLabel,
-  formatRateCompact,
-  getInitials,
-} from '@/src/domain/format';
-import { computeLoanPosition, getActiveEvents } from '@/src/domain/interestEngine';
+
+import { formatMonthLabel, formatRateCompact, getInitials } from '@/src/domain/format';
+
 import { formatINR } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
 import type { Direction, Paise, RatePeriod } from '@/src/domain/types';
 import { useLedger } from '@/src/state/LedgerContext';
 
-function getMonthAsOfDate(monthKey: string, todayIso: string): string {
-  if (monthKey === 'ALL' || monthKey >= todayIso.slice(0, 7)) return todayIso;
-  const [yStr, mStr] = monthKey.split('-');
-  const year = Number(yStr);
-  const month = Number(mStr);
-  const lastDay = new Date(year, month, 0).getDate();
-  return `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
-}
-
 function getGreetingName(email?: string): string {
   if (!email) return 'Manish';
-  const raw = email.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
+  const raw = email
+    .split('@')[0]
+    ?.replace(/[._-]+/g, ' ')
+    .trim();
   if (!raw || raw.length <= 1) return 'Manish';
   return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
-function getLast12Months(asOfDate: string): string[] {
-  const [yearStr, monthStr] = asOfDate.split('-');
-  let year = Number(yearStr);
-  let month = Number(monthStr);
-  const result: string[] = [];
-  for (let i = 0; i < 12; i++) {
-    result.push(`${year}-${String(month).padStart(2, '0')}`);
-    month -= 1;
-    if (month < 1) {
-      month = 12;
-      year -= 1;
-    }
-  }
-  return result;
 }
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
   const palette = usePalette();
   const { user } = useSession();
-  const { ready, error, kpis, history, lentSummaries, borrowedSummaries, refresh } =
-    useLedger();
+  const {
+    ready,
+    error,
+    isOnline,
+    portfolio,
+    kpis,
+    history,
+    lentSummaries,
+    borrowedSummaries,
+    refresh,
+  } = useLedger();
   const greetingName = getGreetingName(user?.email);
 
   const [selectedDirection, setSelectedDirection] = useState<Direction>('LENT');
@@ -77,190 +54,31 @@ export default function HomeDashboardScreen() {
 
   const activeLentSummaries = useMemo(
     () => lentSummaries.filter((s) => !isLoanSettled(s.loan.status, s.position)),
-    [lentSummaries]
+    [lentSummaries],
   );
   const activeBorrowedSummaries = useMemo(
     () => borrowedSummaries.filter((s) => !isLoanSettled(s.loan.status, s.position)),
-    [borrowedSummaries]
+    [borrowedSummaries],
   );
 
-  // Build dropdown options: All Time + every month present in data + last 12 months
-  const monthOptions = useMemo(() => {
-    const set = new Set<string>(getLast12Months(kpis.asOfDate));
-    for (const s of [...lentSummaries, ...borrowedSummaries]) {
-      set.add(s.loan.startDate.slice(0, 7));
-      for (const ev of getActiveEvents(s.events)) {
-        set.add(ev.effectiveDate.slice(0, 7));
-      }
-    }
-    const sorted = Array.from(set).sort((a, b) => b.localeCompare(a));
-    return ['ALL', ...sorted];
-  }, [kpis.asOfDate, lentSummaries, borrowedSummaries]);
-
-  // Compute Money Lent & Money Borrowed totals + interest breakdowns for selected month (or All Time)
-  const displayStats = useMemo(() => {
-    if (selectedMonth === 'ALL') {
-      const lentExpectedPaise = computeTotalExpectedMonthlyInterestPaise(
-        activeLentSummaries.map((s) => {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          return {
-            principalOutstandingPaise: s.position.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          };
-        })
-      );
-      const borrowedExpectedPaise = computeTotalExpectedMonthlyInterestPaise(
-        activeBorrowedSummaries.map((s) => {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          return {
-            principalOutstandingPaise: s.position.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          };
-        })
-      );
-
-      return {
-        lentMainPaise: kpis.totalReceivablePrincipalPaise,
-        lentUnpaidIntPaise: kpis.totalReceivableInterestUnpaidPaise,
-        lentIntReceivedPaise: kpis.interestCollectedPaise,
-        lentExpectedPaise,
-        borrowedMainPaise: kpis.totalPayablePrincipalPaise,
-        borrowedUnpaidIntPaise: kpis.totalPayableInterestUnpaidPaise,
-        borrowedIntPaidPaise: kpis.interestPaidPaise,
-        borrowedExpectedPaise,
-        netPaise: kpis.totalReceivablePrincipalPaise - kpis.totalPayablePrincipalPaise,
-        lentList: activeLentSummaries,
-        borrowedList: activeBorrowedSummaries,
-      };
-    }
-
-    const monthAsOf = getMonthAsOfDate(selectedMonth, kpis.asOfDate);
-
-    let lentPrincipalPaise: Paise = 0n;
-    let lentIntReceivedPaise: Paise = 0n;
-    let lentUnpaidIntPaise: Paise = 0n;
-    const lentExpectedItems: Array<{
-      principalOutstandingPaise: Paise;
-      ratePpm: bigint;
-      ratePeriod: RatePeriod;
-    }> = [];
-
-    let borrowedPrincipalPaise: Paise = 0n;
-    let borrowedIntPaidPaise: Paise = 0n;
-    let borrowedUnpaidIntPaise: Paise = 0n;
-    const borrowedExpectedItems: Array<{
-      principalOutstandingPaise: Paise;
-      ratePpm: bigint;
-      ratePeriod: RatePeriod;
-    }> = [];
-
-    const lentList = activeLentSummaries.filter((s) =>
-      getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
-    );
-    const borrowedList = activeBorrowedSummaries.filter((s) =>
-      getActiveEvents(s.events).some((e) => e.effectiveDate.startsWith(selectedMonth))
-    );
-
-    for (const s of lentSummaries) {
-      if (s.loan.startDate <= monthAsOf) {
-        const pos = computeLoanPosition(
-          {
-            id: s.loan.id,
-            direction: s.loan.direction,
-            currency: s.loan.currency,
-            agreedPrincipalPaise: s.loan.agreedPrincipalPaise,
-            interestMethod: s.loan.interestMethod,
-            dayCountConvention: s.loan.dayCountConvention,
-            calendarMonthProration: s.loan.calendarMonthProration,
-            includeStartDate: s.loan.includeStartDate,
-            ratePeriods: s.ratePeriods,
-          },
-          s.events,
-          monthAsOf
-        );
-        lentUnpaidIntPaise += pos.interestUnpaidPaise;
-        lentPrincipalPaise += pos.principalOutstandingPaise;
-        if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          lentExpectedItems.push({
-            principalOutstandingPaise: pos.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          });
-        }
-      }
-
-      for (const ev of getActiveEvents(s.events)) {
-        if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
-        for (const a of ev.allocations) {
-          if (a.loanId !== s.loan.id) continue;
-          if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
-            lentIntReceivedPaise += a.amountPaise;
-          }
-        }
-      }
-    }
-
-    for (const s of borrowedSummaries) {
-      if (s.loan.startDate <= monthAsOf) {
-        const pos = computeLoanPosition(
-          {
-            id: s.loan.id,
-            direction: s.loan.direction,
-            currency: s.loan.currency,
-            agreedPrincipalPaise: s.loan.agreedPrincipalPaise,
-            interestMethod: s.loan.interestMethod,
-            dayCountConvention: s.loan.dayCountConvention,
-            calendarMonthProration: s.loan.calendarMonthProration,
-            includeStartDate: s.loan.includeStartDate,
-            ratePeriods: s.ratePeriods,
-          },
-          s.events,
-          monthAsOf
-        );
-        borrowedUnpaidIntPaise += pos.interestUnpaidPaise;
-        borrowedPrincipalPaise += pos.principalOutstandingPaise;
-        if (!isLoanSettled(s.loan.status, pos) && pos.principalOutstandingPaise > 0n) {
-          const latestRate = s.ratePeriods[s.ratePeriods.length - 1];
-          borrowedExpectedItems.push({
-            principalOutstandingPaise: pos.principalOutstandingPaise,
-            ratePpm: latestRate?.ratePpm ?? 0n,
-            ratePeriod: latestRate?.ratePeriod ?? 'MONTHLY',
-          });
-        }
-      }
-
-      for (const ev of getActiveEvents(s.events)) {
-        if (!ev.effectiveDate.startsWith(selectedMonth)) continue;
-        for (const a of ev.allocations) {
-          if (a.loanId !== s.loan.id) continue;
-          if (ev.type === 'REPAYMENT' && a.component === 'INTEREST') {
-            borrowedIntPaidPaise += a.amountPaise;
-          }
-        }
-      }
-    }
-
-    const lentMainPaise = lentPrincipalPaise;
-    const borrowedMainPaise = borrowedPrincipalPaise;
-
-    return {
-      lentMainPaise,
-      lentUnpaidIntPaise,
-      lentIntReceivedPaise,
-      lentExpectedPaise: computeTotalExpectedMonthlyInterestPaise(lentExpectedItems),
-      borrowedMainPaise,
-      borrowedUnpaidIntPaise,
-      borrowedIntPaidPaise,
-      borrowedExpectedPaise: computeTotalExpectedMonthlyInterestPaise(borrowedExpectedItems),
-      netPaise: lentMainPaise - borrowedMainPaise,
-      lentList,
-      borrowedList,
-    };
-  }, [selectedMonth, kpis, lentSummaries, borrowedSummaries, activeLentSummaries, activeBorrowedSummaries]);
-
+  const monthOptions = [
+    'ALL',
+    ...Object.keys(portfolio?.months ?? {})
+      .filter((m) => m !== 'ALL')
+      .sort()
+      .reverse(),
+  ];
+  const month = portfolio?.months[selectedMonth] ?? portfolio?.months.ALL;
+  const activity = (items: typeof lentSummaries) =>
+    items.flatMap((s) => {
+      const historical = portfolio?.activity[selectedMonth]?.[s.loan.id];
+      return historical ? [{ ...s, position: { ...s.position, ...historical } }] : [];
+    });
+  const displayStats = {
+    ...month!,
+    lentList: selectedMonth === 'ALL' ? activeLentSummaries : activity(lentSummaries),
+    borrowedList: selectedMonth === 'ALL' ? activeBorrowedSummaries : activity(borrowedSummaries),
+  };
   // Derive overdue loans dynamically (only when maturity date passed AND unpaid interest remains)
   const overdueLoans = useMemo(
     () =>
@@ -268,20 +86,15 @@ export default function HomeDashboardScreen() {
         (s) =>
           s.loan.maturityDate !== null &&
           s.loan.maturityDate < kpis.asOfDate &&
-          s.position.interestUnpaidPaise > 0n
+          s.position.interestUnpaidPaise > 0n,
       ),
-    [activeLentSummaries, activeBorrowedSummaries, kpis.asOfDate]
+    [activeLentSummaries, activeBorrowedSummaries, kpis.asOfDate],
   );
 
-  const overdueIds = useMemo(
-    () => new Set(overdueLoans.map((s) => s.loan.id)),
-    [overdueLoans]
-  );
+  const overdueIds = useMemo(() => new Set(overdueLoans.map((s) => s.loan.id)), [overdueLoans]);
 
   const directionList =
-    selectedDirection === 'LENT'
-      ? displayStats.lentList
-      : displayStats.borrowedList;
+    selectedDirection === 'LENT' ? displayStats.lentList : displayStats.borrowedList;
 
   // Show only people who have an active loan; apply Interest Due filter when enabled
   const activeList = useMemo(
@@ -289,10 +102,19 @@ export default function HomeDashboardScreen() {
       interestDueOnly
         ? directionList.filter((item) => item.position.interestUnpaidPaise > 0n)
         : directionList,
-    [directionList, interestDueOnly]
+    [directionList, interestDueOnly],
   );
 
   const isLentSelected = selectedDirection === 'LENT';
+  if (!month)
+    return (
+      <View style={{ padding: 24 }}>
+        <CloudStatusBanner />
+        <Text style={{ color: palette.text }}>
+          {error ?? 'Connect to load your first server balance.'}
+        </Text>
+      </View>
+    );
   const netPrefix = displayStats.netPaise >= 0n ? '+' : '';
 
   const lentActiveBg = '#EBF8F4';
@@ -311,17 +133,16 @@ export default function HomeDashboardScreen() {
       <ScrollView
         style={styles.screen}
         contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+      >
         {/* Top Row: Greeting + Account Summary + Proper Month Dropdown */}
         <View style={styles.topRow}>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.screenHeading, { color: palette.text }]}>
-              Hi, {greetingName}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.greetingSub, { color: palette.textMuted }]}>
-              {user?.email ? `${user.email} · Account & lending summary` : 'Your account & lending summary'}
+            <Text style={[styles.screenHeading, { color: palette.text }]}>Hi, {greetingName}</Text>
+            <Text numberOfLines={1} style={[styles.greetingSub, { color: palette.textMuted }]}>
+              {user?.email
+                ? `${user.email} · Account & lending summary`
+                : 'Your account & lending summary'}
             </Text>
           </View>
           <Pressable
@@ -335,13 +156,12 @@ export default function HomeDashboardScreen() {
                 borderColor: palette.border,
                 opacity: pressed ? 0.8 : 1,
               },
-            ]}>
+            ]}
+          >
             <Text style={[styles.periodText, { color: palette.text }]}>
               {formatMonthLabel(selectedMonth)}
             </Text>
-            <Text style={[styles.periodChevron, { color: palette.textSecondary }]}>
-              ⌄
-            </Text>
+            <Text style={[styles.periodChevron, { color: palette.textSecondary }]}>⌄</Text>
           </Pressable>
         </View>
 
@@ -361,10 +181,9 @@ export default function HomeDashboardScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.overdueRow}>
-            <Text style={[styles.overdueLabel, { color: overdueFg }]}>
-              OVERDUE:
-            </Text>
+            contentContainerStyle={styles.overdueRow}
+          >
+            <Text style={[styles.overdueLabel, { color: overdueFg }]}>OVERDUE:</Text>
             {overdueLoans.map((item) => (
               <Pressable
                 key={item.loan.id}
@@ -372,10 +191,11 @@ export default function HomeDashboardScreen() {
                 style={[
                   styles.overduePill,
                   { backgroundColor: overdueBg, borderColor: overdueBorder },
-                ]}>
+                ]}
+              >
                 <Text style={[styles.overduePillText, { color: palette.text }]}>
-                  {item.person.name.split(' ')[0]}{' '}
-                  {formatINR(item.position.interestUnpaidPaise)} int.
+                  {item.person.name.split(' ')[0]} {formatINR(item.position.interestUnpaidPaise)}{' '}
+                  int.
                 </Text>
               </Pressable>
             ))}
@@ -396,18 +216,21 @@ export default function HomeDashboardScreen() {
                 borderWidth: isLentSelected ? 1.5 : 1,
                 opacity: pressed ? 0.86 : 1,
               },
-            ]}>
+            ]}
+          >
             <Text
               style={[
                 styles.cardTitle,
                 { color: isLentSelected ? lentAccent : palette.textSecondary },
-              ]}>
+              ]}
+            >
               Money Lent
             </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.cardAmount, { color: palette.text }]}>
+              style={[styles.cardAmount, { color: palette.text }]}
+            >
               {formatINR(displayStats.lentMainPaise)}
             </Text>
             <View style={[styles.metricDivider, { backgroundColor: palette.border }]} />
@@ -449,18 +272,21 @@ export default function HomeDashboardScreen() {
                 borderWidth: !isLentSelected ? 1.5 : 1,
                 opacity: pressed ? 0.86 : 1,
               },
-            ]}>
+            ]}
+          >
             <Text
               style={[
                 styles.cardTitle,
                 { color: !isLentSelected ? borrowedAccent : palette.textSecondary },
-              ]}>
+              ]}
+            >
               Money Borrowed
             </Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.cardAmount, { color: palette.text }]}>
+              style={[styles.cardAmount, { color: palette.text }]}
+            >
               {formatINR(displayStats.borrowedMainPaise)}
             </Text>
             <View style={[styles.metricDivider, { backgroundColor: palette.border }]} />
@@ -499,18 +325,18 @@ export default function HomeDashboardScreen() {
               backgroundColor: idleCardBg,
               borderColor: idleBorder,
             },
-          ]}>
+          ]}
+        >
           <Text style={[styles.netPositionLabel, { color: palette.text }]}>
             Net Position{' '}
-            <Text style={{ color: palette.textMuted, fontWeight: '500' }}>
-              (Lent − Borrowed)
-            </Text>
+            <Text style={{ color: palette.textMuted, fontWeight: '500' }}>(Lent − Borrowed)</Text>
           </Text>
           <Text
             style={[
               styles.netPositionValue,
               { color: displayStats.netPaise >= 0n ? lentAccent : overdueFg },
-            ]}>
+            ]}
+          >
             {netPrefix}
             {formatINR(displayStats.netPaise)}
           </Text>
@@ -527,7 +353,8 @@ export default function HomeDashboardScreen() {
               backgroundColor: pressed ? palette.surfaceSubtle : idleCardBg,
               borderColor: idleBorder,
             },
-          ]}>
+          ]}
+        >
           <View style={[styles.viewTxIcon, { backgroundColor: palette.surfaceSubtle }]}>
             <SymbolView
               name={{
@@ -539,9 +366,7 @@ export default function HomeDashboardScreen() {
               size={16}
             />
           </View>
-          <Text style={[styles.viewTxLabel, { color: palette.text }]}>
-            View All Transactions
-          </Text>
+          <Text style={[styles.viewTxLabel, { color: palette.text }]}>View All Transactions</Text>
           <Text style={[styles.viewTxCount, { color: palette.textMuted }]}>
             {history.length} {history.length === 1 ? 'entry' : 'entries'}
           </Text>
@@ -576,7 +401,8 @@ export default function HomeDashboardScreen() {
                         : borrowedAccent
                       : idleBorder,
                   },
-                ]}>
+                ]}
+              >
                 <Text
                   style={[
                     styles.filterChipText,
@@ -587,7 +413,8 @@ export default function HomeDashboardScreen() {
                           : borrowedAccent
                         : palette.textMuted,
                     },
-                  ]}>
+                  ]}
+                >
                   All
                 </Text>
               </Pressable>
@@ -609,7 +436,8 @@ export default function HomeDashboardScreen() {
                         : borrowedAccent
                       : idleBorder,
                   },
-                ]}>
+                ]}
+              >
                 <Text
                   style={[
                     styles.filterChipText,
@@ -620,7 +448,8 @@ export default function HomeDashboardScreen() {
                           : borrowedAccent
                         : palette.textMuted,
                     },
-                  ]}>
+                  ]}
+                >
                   Interest Due
                 </Text>
               </Pressable>
@@ -656,17 +485,26 @@ export default function HomeDashboardScreen() {
                     ? 'Show All Time'
                     : '+ New Loan'
               }
-              onAction={() =>
-                interestDueOnly
-                  ? setInterestDueOnly(false)
-                  : selectedMonth !== 'ALL'
-                    ? setSelectedMonth('ALL')
-                    : router.push(`/add-loan?direction=${selectedDirection}`)
+              onAction={
+                !isOnline && !interestDueOnly && selectedMonth === 'ALL'
+                  ? undefined
+                  : () =>
+                      interestDueOnly
+                        ? setInterestDueOnly(false)
+                        : selectedMonth !== 'ALL'
+                          ? setSelectedMonth('ALL')
+                          : router.push(`/add-loan?direction=${selectedDirection}`)
               }
             />
           ) : (
             activeList.map((item) => {
-              const latestRate = item.ratePeriods[item.ratePeriods.length - 1];
+              const latestRate = item.ratePeriods
+                .filter(
+                  (r) =>
+                    r.effectiveFrom <=
+                    (selectedMonth === 'ALL' ? kpis.asOfDate : selectedMonth + '-31'),
+                )
+                .at(-1);
               const isOverdue = overdueIds.has(item.loan.id);
               const rowAccent = isLentSelected ? lentAccent : borrowedAccent;
               const rowAvatarBg = isLentSelected ? '#E6F4F0' : palette.borrowedBg;
@@ -681,7 +519,8 @@ export default function HomeDashboardScreen() {
                       borderBottomColor: palette.border,
                       opacity: pressed ? 0.72 : 1,
                     },
-                  ]}>
+                  ]}
+                >
                   <View style={[styles.avatar, { backgroundColor: rowAvatarBg }]}>
                     <Text style={[styles.avatarText, { color: rowAccent }]}>
                       {getInitials(item.person.name)}
@@ -690,15 +529,11 @@ export default function HomeDashboardScreen() {
 
                   <View style={styles.personInfo}>
                     <View style={styles.nameLine}>
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.personName, { color: palette.text }]}>
+                      <Text numberOfLines={1} style={[styles.personName, { color: palette.text }]}>
                         {item.person.name}
                       </Text>
                       {isOverdue ? (
-                        <View
-                          style={[styles.overdueDot, { backgroundColor: overdueFg }]}
-                        />
+                        <View style={[styles.overdueDot, { backgroundColor: overdueFg }]} />
                       ) : null}
                     </View>
                     <Text style={[styles.personMeta, { color: palette.textMuted }]}>
@@ -706,10 +541,11 @@ export default function HomeDashboardScreen() {
                       {latestRate
                         ? ` · ${formatRateCompact(latestRate.ratePpm, latestRate.ratePeriod)}`
                         : ''}
-                      {` · ${item.loan.interestMethod === 'FLAT_SIMPLE'
-                        ? 'Flat Simple'
-                        : 'Reducing Simple'
-                        }`}
+                      {` · ${
+                        item.loan.interestMethod === 'FLAT_SIMPLE'
+                          ? 'Flat Simple'
+                          : 'Reducing Simple'
+                      }`}
                     </Text>
                   </View>
 
@@ -723,8 +559,8 @@ export default function HomeDashboardScreen() {
                       {interestDueOnly
                         ? 'Due interest'
                         : `${formatINR(item.position.principalOutstandingPaise)} + ${formatINR(
-                          item.position.interestUnpaidPaise
-                        )} int.`}
+                            item.position.interestUnpaidPaise,
+                          )} int.`}
                     </Text>
                   </View>
                 </Pressable>
@@ -736,15 +572,15 @@ export default function HomeDashboardScreen() {
 
       {/* Floating + New Loan Pill FAB */}
       <Pressable
-        onPress={() =>
-          router.push(`/add-loan?direction=${selectedDirection}`)
-        }
+        onPress={() => router.push(`/add-loan?direction=${selectedDirection}`)}
         accessibilityRole="button"
+        disabled={!isOnline}
         accessibilityLabel="Create new loan"
         style={({ pressed }) => [
           styles.fab,
           { backgroundColor: fabBg, opacity: pressed ? 0.86 : 1 },
-        ]}>
+        ]}
+      >
         <Text style={styles.fabText}>+ New Loan</Text>
       </Pressable>
 
