@@ -28,7 +28,11 @@ import { readHistory, type HistoryEntry } from '@/src/db/history';
 import { createRepositories, readLoanDetails } from '@/src/db/repositories';
 import type { AccountRecord, LoanRecord, PersonRecord, SqlExecutor } from '@/src/db/types';
 
-import { submitOnce, reconcileSubmissions } from '@/src/db/submission';
+import {
+  submitOnce,
+  findConfirmedSubmissions,
+  clearConfirmedSubmissions,
+} from '@/src/db/submission';
 import type { LedgerReportSummary } from '@/src/domain/reports';
 import {
   assertOnOrAfterDate,
@@ -264,11 +268,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
     const allLoans = [...lentLoans, ...borrowedLoans];
     const nextSummaries: LoanSummary[] = [];
+    const invalidLoanIds = new Set((view?.invalidLoans ?? []).map((x) => x.loanId));
 
     for (const loan of allLoans) {
       const person = peopleMap.get(loan.personId);
       if (!person) continue;
       if (!view) continue;
+      // REM-02: Allow healthy loans to load while excluding loans flagged invalid by the server.
+      if (invalidLoanIds.has(loan.id)) continue;
       const position = view.positions[loan.id];
       if (!position || position.asOfDate !== view.kpis.asOfDate)
         throw Error('Missing server position. Refresh required.');
@@ -318,13 +325,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         setIsSyncing(true);
         try {
           const db = executorRef.current!;
-          const recovered = await reconcileSubmissions(db, apiClient);
+          const recovery = await findConfirmedSubmissions(db, apiClient);
+          const recovered = recovery.kinds;
           const unresolved = await db.get<{ n: number }>(
             'SELECT COUNT(*) AS n FROM pending_submission',
           );
+          const remainingCount = Math.max(0, (unresolved?.n ?? 0) - recovery.ids.length);
           const notice = recovered.length
             ? 'Earlier submission confirmed. Review the ledger before submitting again.'
-            : unresolved?.n
+            : remainingCount > 0
               ? 'An earlier submission is unconfirmed. Check the ledger before retrying the same details.'
               : null;
           if (
@@ -358,6 +367,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
               if (executorRef.current !== db) return false;
               await replaceReadCacheAtomically(db, snapshot, view.accounts, view, !!delta);
               await loadFromCache(db);
+              // REM-04: Only clear confirmed recovery rows AFTER cache replacement succeeds.
+              if (recovery.ids.length > 0) {
+                await clearConfirmedSubmissions(db, recovery.ids);
+              }
               break;
             } catch (error) {
               if (

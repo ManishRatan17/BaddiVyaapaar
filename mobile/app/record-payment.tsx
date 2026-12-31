@@ -140,8 +140,6 @@ export default function RecordPaymentScreen() {
       assertNotFutureDate(paymentDate, kpis.asOfDate, 'Payment date');
       assertOnOrAfterDate(paymentDate, loan.startDate, 'Payment date', 'loan start date');
       if (parsedTotalPaise <= 0n) throw Error('Enter a positive amount.');
-      if (liveDuplicateRef)
-        throw Error('Check the existing payment with this reference before continuing.');
       setSaving(true);
       const quote = await previewPayment(loan.id, {
         amountPaise: parsedTotalPaise.toString(),

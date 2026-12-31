@@ -7,16 +7,37 @@ const clear = (db: SqlExecutor, id: string) =>
   db.run('DELETE FROM pending_submission WHERE id=?', [id]);
 
 // Never send on reconnect. Look up committed receipts without creating a new event.
-export async function reconcileSubmissions(db: SqlExecutor, client: LedgerApiClient) {
+// REM-04: Split lookup from deletion so callers only clear recovery markers AFTER
+// the refreshed ledger is persisted and visible to the user.
+export async function findConfirmedSubmissions(
+  db: SqlExecutor,
+  client: LedgerApiClient,
+): Promise<{ ids: string[]; kinds: string[] }> {
   const pending = await db.all<Intent>('SELECT * FROM pending_submission');
-  const confirmed: string[] = [];
+  const ids: string[] = [];
+  const kinds: string[] = [];
   for (const item of pending) {
     if ((await client.submission(item.id)).result) {
-      await clear(db, item.id);
-      confirmed.push(item.kind);
+      ids.push(item.id);
+      kinds.push(item.kind);
     }
   }
-  return confirmed;
+  return { ids, kinds };
+}
+
+export async function clearConfirmedSubmissions(
+  db: SqlExecutor,
+  ids: readonly string[],
+): Promise<void> {
+  for (const id of ids) {
+    await clear(db, id);
+  }
+}
+
+export async function reconcileSubmissions(db: SqlExecutor, client: LedgerApiClient) {
+  const { ids, kinds } = await findConfirmedSubmissions(db, client);
+  await clearConfirmedSubmissions(db, ids);
+  return kinds;
 }
 
 export async function submitOnce<T>(
