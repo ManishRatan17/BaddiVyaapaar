@@ -1,9 +1,10 @@
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z, ZodError } from 'zod';
 import { LedgerError } from './services/interest.ts';
 import { write, type Write } from './services/financial.ts';
-import { read, listQuery, id, type Resource } from './services/reads.ts';
+import { read, listQuery, id, day, lockLoan, type Resource } from './services/reads.ts';
 import { changes, freshness } from './services/changes.ts';
 import { reconcile } from './services/reconciliation.ts';
 
@@ -129,6 +130,77 @@ export function registerLedger(
           return reply.code(201).send(result);
         });
       }
+      const ratePeriodBody = z
+        .object({
+          effectiveFrom: day,
+          ratePpm: z.string().regex(/^(0|[1-9][0-9]{0,17})$/),
+          ratePeriod: z.enum(['MONTHLY', 'ANNUAL']),
+          reason: z.string().trim().max(2000).optional(),
+        })
+        .strict();
+      api.post<{ Params: { id: string } }>('/loans/:id/rate-periods', async (req, reply) => {
+        const result = await run(req, async (db, owner) => {
+          const loanId = id.parse(req.params.id);
+          const key = id.parse(req.headers['idempotency-key']);
+          const input = ratePeriodBody.parse(req.body);
+          const fingerprint = createHash('sha256')
+            .update(JSON.stringify(['rate-periods', loanId, input]))
+            .digest('hex');
+          const receipt = 'api:' + createHash('sha256').update(key).digest('hex');
+          await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+            JSON.stringify([owner, key]),
+          ]);
+          const prior = (
+            await db.query(
+              'SELECT metadata_json FROM audit_events WHERE owner_id=$1 AND id=$2',
+              [owner, receipt]
+            )
+          ).rows[0]?.metadata_json;
+          if (prior) {
+            if (prior.fingerprint !== fingerprint) throw new LedgerError('IDEMPOTENCY_CONFLICT');
+            return prior.result;
+          }
+          const loan = await lockLoan(db, owner, loanId);
+          if (loan.status !== 'ACTIVE') throw new LedgerError('LOAN_CLOSED');
+          if (input.effectiveFrom < loan.start_date) {
+            throw new LedgerError('INVALID_RATE_DATE', 400);
+          }
+          const ratePeriodId = randomUUID();
+          await db.query(
+            `INSERT INTO loan_rate_periods(owner_id,id,loan_id,effective_from,rate_ppm,rate_period,reason,created_at_utc)
+             VALUES($1,$2,$3,$4,$5,$6,$7,now())`,
+            [
+              owner,
+              ratePeriodId,
+              loanId,
+              input.effectiveFrom,
+              input.ratePpm,
+              input.ratePeriod,
+              input.reason ?? null,
+            ]
+          );
+          const updated = await db.query(
+            `UPDATE loans SET version=version+1, updated_at_utc=now()
+             WHERE owner_id=$1 AND id=$2 RETURNING version`,
+            [owner, loanId]
+          );
+          const payload = {
+            id: ratePeriodId,
+            loanId,
+            version: String(updated.rows[0].version),
+            effectiveFrom: input.effectiveFrom,
+            ratePpm: input.ratePpm,
+            ratePeriod: input.ratePeriod,
+          };
+          await db.query(
+            `INSERT INTO audit_events(owner_id,id,actor,action,entity_type,entity_id,metadata_json)
+             VALUES($1,$2,$1,'CREATE','rate_period',$3,$4)`,
+            [owner, receipt, ratePeriodId, { fingerprint, result: payload }]
+          );
+          return payload;
+        });
+        return reply.code(201).send(result);
+      });
     },
     { prefix: '/api/v1' },
   );
