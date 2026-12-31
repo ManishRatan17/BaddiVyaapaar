@@ -71,6 +71,7 @@ export async function reconcile(db: PoolClient, owner: string) {
       paidPaise:sum('paidPaise'),currentBalancePaise:sum('currentBalancePaise')};
   });
   return {
+    combinedPaise:String(balances.reduce((sum,b)=>sum+BigInt(b.currentBalancePaise),0n)),
     balances,
     accounts,
     totals,

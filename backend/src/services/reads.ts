@@ -26,7 +26,7 @@ export const listQuery = z
   })
   .strict();
 
-const loans = `SELECT l.id,l.person_id,l.direction,l.status,l.agreed_principal_paise,
+export const loans = `SELECT l.id,l.person_id,l.direction,l.status,l.agreed_principal_paise,
   l.interest_method,l.day_count_convention,l.include_start_date,l.calendar_month_proration,l.notes,l.version,
   l.start_date::text,l.maturity_date::text,
   coalesce((SELECT json_agg(json_build_object('date',r.effective_from,'ppm',r.rate_ppm::text,
@@ -141,13 +141,24 @@ export async function read(
       BORROWED: { principalPaise: '0', interestPaise: '0', totalDuePaise: '0' },
     };
     // Scan all matching loans for totals without buffering all ledgers in Node.
+    // Isolate per-loan calculation failures (BUG-03) so one corrupt loan never breaks the whole report.
     await db.query('DECLARE report_page NO SCROLL CURSOR FOR ' + sql + ' ORDER BY ' + order, args);
     let total = 0;
     const items = [];
+    const invalidLoans: Array<{ loanId: string; code: string }> = [];
     for (;;) {
       const { rows } = await db.query('FETCH FORWARD 100 FROM report_page');
       for (const row of rows) {
-        const item = present(row, date);
+        let item;
+        try {
+          item = present(row, date);
+        } catch (err) {
+          if (err instanceof LedgerError) {
+            invalidLoans.push({ loanId: row.id, code: err.message });
+            continue;
+          }
+          throw err;
+        }
         const sum = totals[row.direction as keyof typeof totals];
         for (const k of Object.keys(sum) as (keyof typeof sum)[])
           sum[k] = String(BigInt(sum[k]) + BigInt(item[k]));
@@ -157,15 +168,48 @@ export async function read(
       if (rows.length < 100) break;
     }
     await db.query('CLOSE report_page');
-    return { items, total, totals, asOf: date, limit, offset, snapshot };
+    return {
+      items,
+      total,
+      totals,
+      asOf: date,
+      limit,
+      offset,
+      snapshot,
+      ...(invalidLoans.length > 0 ? { invalidLoans } : {}),
+    };
   }
   const count = await db.query('SELECT count(*) AS count FROM (' + sql + ') filtered', args);
   const page = await db.query(sql + ` ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`, args);
+  const invalidLoans: Array<{ loanId: string; code: string }> = [];
+  const items = page.rows.map((r) => {
+    try {
+      return present(r, date);
+    } catch (err) {
+      if (isLoan && err instanceof LedgerError) {
+        invalidLoans.push({ loanId: r.id, code: err.message });
+        const base = Object.fromEntries(
+          Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]),
+        );
+        delete base.movements;
+        return {
+          ...base,
+          principalPaise: null,
+          interestPaise: null,
+          totalDuePaise: null,
+          asOf: date,
+          calculationError: err.message,
+        };
+      }
+      throw err;
+    }
+  });
   return {
-    items: page.rows.map((r) => present(r, date)),
+    items,
     total: Number(count.rows[0].count),
     snapshot,
     limit,
     offset,
+    ...(invalidLoans.length > 0 ? { invalidLoans } : {}),
   };
 }

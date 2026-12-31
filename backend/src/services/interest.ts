@@ -37,7 +37,10 @@ const standard = { convention: 'CALENDAR_MONTH', flat: false, includeStart: true
 const daysBetween = (a: string, b: string) => BigInt((Date.parse(b) - Date.parse(a)) / 86400000);
 
 function periodFraction(from: string, to: string, convention: string, period: string) {
-  if (convention === 'CALENDAR_MONTH') return fraction(from, to) * (units / month);
+  if (convention === 'CALENDAR_MONTH') {
+    if (period !== 'MONTHLY' && period !== 'ANNUAL') throw new LedgerError('UNSUPPORTED_RATE');
+    return fraction(from, to) * (units / (period === 'MONTHLY' ? month : month * 12n));
+  }
   if (convention === 'THIRTY_DAY_MONTH')
     return daysBetween(from, to) * (units / (period === 'MONTHLY' ? 30n : 360n));
   const annual = period === 'MONTHLY' ? 12n : 1n;
@@ -67,7 +70,14 @@ export function position(
   let cursor = start;
   const events = [...rates, ...movements]
     .filter((e) => e.date <= asOf)
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      // Apply rate changes before movements sharing the same effective date.
+      const aRate = 'ppm' in a ? 0 : 1;
+      const bRate = 'ppm' in b ? 0 : 1;
+      return aRate - bRate;
+    });
   if (asOf >= start && !rates.some((r) => r.date === start)) throw new LedgerError('MISSING_RATE');
   const advance = (date: string) => {
     if (date < cursor) throw new LedgerError('INVALID_HISTORY');
@@ -78,7 +88,7 @@ export function position(
   for (const e of events) {
     advance(e.date);
     if ('ppm' in e) {
-      if (terms.convention === 'CALENDAR_MONTH' && e.period !== 'MONTHLY')
+      if (e.period !== 'MONTHLY' && e.period !== 'ANNUAL')
         throw new LedgerError('UNSUPPORTED_RATE');
       period = e.period;
       rate = BigInt(e.ppm);

@@ -23,7 +23,10 @@ export async function testAuth(url: string) {
     return status === 204 ? null : res.json();
   };
   const people = async (token: string, status: number) => {
-    const r = await app.inject({ url: '/api/v1/people', headers: { authorization: 'Bearer ' + token } });
+    const r = await app.inject({
+      url: '/api/v1/people',
+      headers: { authorization: 'Bearer ' + token },
+    });
     assert.equal(r.statusCode, status);
     return r.json();
   };
@@ -46,36 +49,106 @@ export async function testAuth(url: string) {
       201,
     );
     assert.equal((await people(b.accessToken, 200)).total, 0);
-    async function ledger(path:string, payload?:object, key='read', token=a.accessToken, status=payload?201:200){
-      const res=await app.inject({url:'/api/v1/'+path,method:payload?'POST':'GET',payload,
-        headers:{authorization:'Bearer '+token,'idempotency-key':key}});
-      assert.equal(res.statusCode,status,res.body);
+    async function ledger(
+      path: string,
+      payload?: object,
+      key = 'read',
+      token = a.accessToken,
+      status = payload ? 201 : 200,
+    ) {
+      const res = await app.inject({
+        url: '/api/v1/' + path,
+        method: payload ? 'POST' : 'GET',
+        payload,
+        headers: { authorization: 'Bearer ' + token, 'idempotency-key': key },
+      });
+      assert.equal(res.statusCode, status, res.body);
       return res.json();
     }
-    const personId=(await people(a.accessToken,200)).items[0].id;
-    const input={personId,direction:'LENT',paymentMethod:'CHEQUE',amountPaise:'1000000',
-      monthlyRatePpm:'100000',effectiveDate:'2024-01-01'};
-    const foreign=await ledger('accounts',undefined,'read',b.accessToken);
-    assert.equal(foreign.total,3);
-    await ledger('loans',{...input,accountId:foreign.items[0].id},'foreign',a.accessToken,400);
-    await ledger('loans',{...input,paymentMethod:'OTHER'},'invalid',a.accessToken,400);
-    const loan=await ledger('loans',input,'loan');
-    const repay=(paymentMethod:string,amountPaise:string,expectedVersion:number)=>
-      ledger('loans/'+loan.id+'/repayments',{paymentMethod,amountPaise,expectedVersion,
-        effectiveDate:'2024-02-01',paymentId:paymentMethod},paymentMethod);
-    const [first,retry]=await Promise.all([repay('CHEQUE','150000',1),repay('CHEQUE','150000',1)]);
-    assert.equal(first.transactionId,retry.transactionId);
-    await repay('BANK','10000',2);
-    await repay('CASH','20000',3);
-    await repay('UPI','30000',4);
-    assert.equal((await ledger('transactions')).total,5);
-    for(const method of ['CHEQUE','BANK','CASH','UPI']){
-      assert.equal((await ledger('transactions?paymentMethod='+method)).total,method==='CHEQUE'?2:1);
+    const personId = (await people(a.accessToken, 200)).items[0].id;
+    const input = {
+      personId,
+      direction: 'LENT',
+      paymentMethod: 'CHEQUE',
+      amountPaise: '1000000',
+      monthlyRatePpm: '100000',
+      effectiveDate: '2024-01-01',
+    };
+    const foreign = await ledger('accounts', undefined, 'read', b.accessToken);
+    assert.equal(foreign.total, 3);
+    await ledger(
+      'loans',
+      { ...input, accountId: foreign.items[0].id },
+      'foreign',
+      a.accessToken,
+      400,
+    );
+    await ledger('loans', { ...input, paymentMethod: 'OTHER' }, 'invalid', a.accessToken, 400);
+    const loan = await ledger('loans', input, 'loan');
+    const preview = 'loans/' + loan.id + '/repayments/preview';
+    const quote = { amountPaise: '150000', effectiveDate: '2024-02-01', expectedVersion: 1 };
+    const split = await ledger(preview, quote, 'preview', a.accessToken, 200);
+    assert.equal(split.interestPaise, '100000');
+    assert.equal(split.principalPaise, '50000');
+    await ledger(preview, quote, 'preview', b.accessToken, 404);
+    await ledger(preview, { ...quote, amountPaise: '1100001' }, 'over', a.accessToken, 409);
+    assert.equal((await ledger('transactions')).total, 1);
+    const repay = (paymentMethod: string, amountPaise: string, expectedVersion: number) =>
+      ledger(
+        'loans/' + loan.id + '/repayments',
+        {
+          paymentMethod,
+          amountPaise,
+          expectedVersion,
+          effectiveDate: '2024-02-01',
+          paymentId: paymentMethod,
+        },
+        paymentMethod,
+      );
+    const [first, retry] = await Promise.all([
+      repay('CHEQUE', '150000', 1),
+      repay('CHEQUE', '150000', 1),
+    ]);
+    assert.equal(first.transactionId, retry.transactionId);
+    await repay('BANK', '10000', 2);
+    await repay('CASH', '20000', 3);
+    await repay('UPI', '30000', 4);
+    assert.equal((await ledger('transactions')).total, 5);
+    for (const method of ['CHEQUE', 'BANK', 'CASH', 'UPI']) {
+      assert.equal(
+        (await ledger('transactions?paymentMethod=' + method)).total,
+        method === 'CHEQUE' ? 2 : 1,
+      );
     }
-    const amounts=(token:string)=>ledger('reports/accounts',undefined,'read',token)
-      .then(r=>r.balances.map((row:{currentBalancePaise:string})=>row.currentBalancePaise));
-    assert.deepEqual(await amounts(a.accessToken),['20000','-840000','30000']);
-    assert.deepEqual(await amounts(b.accessToken),['0','0','0']);
+    const amounts = (token: string) =>
+      ledger('reports/accounts', undefined, 'read', token).then((r) =>
+        r.balances.map((row: { currentBalancePaise: string }) => row.currentBalancePaise),
+      );
+    assert.deepEqual(await amounts(a.accessToken), ['20000', '-840000', '30000']);
+    assert.deepEqual(await amounts(b.accessToken), ['0', '0', '0']);
+    await ledger(preview, quote, 'preview', a.accessToken, 409);
+    const snapshot = (await ledger('freshness')).snapshot;
+    const view = await ledger('portfolio?snapshot=' + snapshot);
+    assert.equal(view.positions[loan.id].principalOutstandingPaise, '890000');
+    assert.equal(view.reports.ALL.interestCollectedPaise, '100000');
+    assert.equal(view.months['2024-02'].lentIntReceivedPaise, '100000');
+    assert.equal(view.kpis.totalReceivablePrincipalPaise, '890000');
+    const rate = { effectiveFrom: '2024-03-01', ratePeriod: 'ANNUAL', ratePpm: '100000' };
+    await ledger(
+      'loans/' + loan.id + '/rate-periods',
+      { ...rate, expectedVersion: 1 },
+      'stale',
+      a.accessToken,
+      409,
+    );
+    await ledger('loans/' + loan.id + '/rate-periods', { ...rate, expectedVersion: 5 }, 'rate');
+    await ledger('portfolio?snapshot=' + snapshot, undefined, 'read', a.accessToken, 409);
+    const annual = await ledger(
+      'loans',
+      { ...input, monthlyRatePpm: undefined, ratePpm: '100000', ratePeriod: 'ANNUAL' },
+      'annual',
+    );
+    assert.equal((await ledger('loans/' + annual.id + '?asOf=2025-01-01')).interestPaise, '100000');
     await people('invalid', 401);
     await people(a.accessToken + 'x', 401);
     const expired = await new SignJWT(decodeJwt(a.accessToken))
@@ -108,7 +181,8 @@ export async function testAuth(url: string) {
     await people(race.find((r) => r.statusCode === 200)!.json().accessToken, 401);
     let status = 0;
     for (let i = 0; i < 22; i++)
-      status = (await app.inject({ url: '/api/v1/auth/login', method: 'POST', payload: {} })).statusCode;
+      status = (await app.inject({ url: '/api/v1/auth/login', method: 'POST', payload: {} }))
+        .statusCode;
     assert.equal(status, 429);
   } finally {
     await app.close();
