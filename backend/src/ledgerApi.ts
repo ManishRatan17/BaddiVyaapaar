@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z, ZodError } from 'zod';
 import { LedgerError } from './services/interest.ts';
 import { write, type Write } from './services/financial.ts';
-import { read, listQuery, id, day, lockLoan, type Resource } from './services/reads.ts';
+import { balance, read, listQuery, id, day, lockLoan, type Resource } from './services/reads.ts';
 import { changes, freshness } from './services/changes.ts';
 import { reconcile } from './services/reconciliation.ts';
 
@@ -130,16 +130,20 @@ export function registerLedger(
           return reply.code(201).send(result);
         });
       }
+      const MAX_RATE_PPM = 1_000_000n;
       const ratePeriodBody = z
         .object({
           effectiveFrom: day,
-          ratePpm: z.string().regex(/^(0|[1-9][0-9]{0,17})$/),
+          ratePpm: z
+            .string()
+            .regex(/^(0|[1-9][0-9]{0,17})$/)
+            .refine((v) => BigInt(v) <= MAX_RATE_PPM, 'INVALID_RATE'),
           ratePeriod: z.enum(['MONTHLY', 'ANNUAL']),
           reason: z.string().trim().max(2000).optional(),
         })
         .strict();
       api.post<{ Params: { id: string } }>('/loans/:id/rate-periods', async (req, reply) => {
-        const result = await run(req, async (db, owner) => {
+        const result = await run(req, async (db, owner, today) => {
           const loanId = id.parse(req.params.id);
           const key = id.parse(req.headers['idempotency-key']);
           const input = ratePeriodBody.parse(req.body);
@@ -164,6 +168,39 @@ export function registerLedger(
           if (loan.status !== 'ACTIVE') throw new LedgerError('LOAN_CLOSED');
           if (input.effectiveFrom < loan.start_date) {
             throw new LedgerError('INVALID_RATE_DATE', 400);
+          }
+          const existingRates: Array<{ date: string; ppm: string; period: string }> =
+            Array.isArray(loan.rates) ? loan.rates : [];
+          if (existingRates.some((r) => r.date === input.effectiveFrom)) {
+            throw new LedgerError('DUPLICATE_RATE_PERIOD', 409);
+          }
+          const movements: Array<{ date: string; kind: string; component: string; amount: string }> =
+            Array.isArray(loan.movements) ? loan.movements : [];
+          const hasPaymentAfter = movements.some(
+            (m) =>
+              ['REPAYMENT', 'WAIVER', 'WRITE_OFF'].includes(m.kind) &&
+              m.date > input.effectiveFrom
+          );
+          if (hasPaymentAfter) {
+            throw new LedgerError('BACKDATED_RATE_CHANGE', 409);
+          }
+          const simulatedRates = [
+            ...existingRates,
+            { date: input.effectiveFrom, ppm: input.ratePpm, period: input.ratePeriod },
+          ];
+          const checkDates = new Set<string>([today, input.effectiveFrom]);
+          for (const m of movements) {
+            if (m.date >= input.effectiveFrom) checkDates.add(m.date);
+          }
+          try {
+            for (const checkDate of Array.from(checkDates).sort()) {
+              balance({ ...loan, rates: simulatedRates }, checkDate);
+            }
+          } catch (err) {
+            if (err instanceof LedgerError && err.message === 'INVALID_HISTORY') {
+              throw new LedgerError('RATE_CHANGE_INVALIDATES_HISTORY', 409);
+            }
+            throw err;
           }
           const ratePeriodId = randomUUID();
           await db.query(

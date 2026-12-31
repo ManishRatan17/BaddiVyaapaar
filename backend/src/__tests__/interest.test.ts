@@ -59,3 +59,77 @@ test('legacy day counts retain independent denominators', () => {
     );
   }
 });
+
+test('BUG-01: calendar-month proration supports ANNUAL and MONTHLY rates identically', () => {
+  const monthly2Pct = position(
+    '2026-01-01',
+    [{ date: '2026-01-01', ppm: '20000', period: 'MONTHLY' }],
+    [{ date: '2026-01-01', amount: '1000000', kind: 'DISBURSEMENT', component: 'PRINCIPAL' }],
+    '2026-04-01',
+  );
+  const annual24Pct = position(
+    '2026-01-01',
+    [{ date: '2026-01-01', ppm: '240000', period: 'ANNUAL' }],
+    [{ date: '2026-01-01', amount: '1000000', kind: 'DISBURSEMENT', component: 'PRINCIPAL' }],
+    '2026-04-01',
+  );
+  assert.equal(monthly2Pct.interestPaise, '60000');
+  assert.equal(annual24Pct.interestPaise, monthly2Pct.interestPaise);
+
+  // Switching from MONTHLY to ANNUAL mid-loan must remain readable and exact.
+  const switched = position(
+    '2026-01-01',
+    [
+      { date: '2026-01-01', ppm: '20000', period: 'MONTHLY' },
+      { date: '2026-03-01', ppm: '120000', period: 'ANNUAL' },
+    ],
+    [{ date: '2026-01-01', amount: '1000000', kind: 'DISBURSEMENT', component: 'PRINCIPAL' }],
+    '2026-04-01',
+  );
+  // Jan->Mar: 2 months @ 2%/mo = ₹400; Mar->Apr: 1 month @ 12%/yr (1%/mo) = ₹100; total = ₹500
+  assert.equal(switched.interestPaise, '50000');
+
+  assert.throws(
+    () =>
+      position(
+        '2026-01-01',
+        [{ date: '2026-01-01', ppm: '20000', period: 'WEEKLY' }],
+        [{ date: '2026-01-01', amount: '1000000', kind: 'DISBURSEMENT', component: 'PRINCIPAL' }],
+        '2026-02-01',
+      ),
+    /UNSUPPORTED_RATE/,
+  );
+});
+
+test('BUG-04: same-date rate changes apply deterministically and invalid retroactive rate throws INVALID_HISTORY', () => {
+  const movements = [
+    { date: '2026-01-01', amount: '1000000', kind: 'DISBURSEMENT', component: 'PRINCIPAL' },
+    { date: '2026-02-01', amount: '20000', kind: 'REPAYMENT', component: 'INTEREST' },
+  ];
+  // Rate reduced retroactively on 2026-01-15 to 0%: accrued = ₹100 < paid ₹200 -> INVALID_HISTORY
+  assert.throws(
+    () =>
+      position(
+        '2026-01-01',
+        [
+          { date: '2026-01-01', ppm: '20000', period: 'MONTHLY' },
+          { date: '2026-01-15', ppm: '0', period: 'MONTHLY' },
+        ],
+        movements,
+        '2026-03-01',
+      ),
+    /INVALID_HISTORY/,
+  );
+
+  // Rate changed on same date as repayment (2026-02-01): Jan->Feb accrues ₹200, then Feb->Mar @ 1% accrues ₹100.
+  const sameDate = position(
+    '2026-01-01',
+    [
+      { date: '2026-01-01', ppm: '20000', period: 'MONTHLY' },
+      { date: '2026-02-01', ppm: '10000', period: 'MONTHLY' },
+    ],
+    movements,
+    '2026-03-01',
+  );
+  assert.equal(sameDate.interestPaise, '10000');
+});
