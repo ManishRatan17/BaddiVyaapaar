@@ -168,14 +168,22 @@ export async function write(
     }
     if (input.referenceNo) {
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,1))', [
-        JSON.stringify([owner, account.account_type, input.referenceNo]),
+        JSON.stringify([owner, account.account_type, input.referenceNo.trim().toLowerCase()]),
       ]);
+      // REM-05: Canonical backend reference check — case-insensitive, trimmed, excluding reversed events.
       const used = await db.query(
         `SELECT FROM transactions t JOIN transaction_allocations a
         ON a.owner_id=t.owner_id AND a.transaction_id=t.id
         LEFT JOIN accounts ac ON ac.owner_id=a.owner_id AND ac.id=a.account_id
-        WHERE t.owner_id=$1 AND coalesce(ac.account_type,CASE WHEN t.payment_method='CHEQUE' THEN 'BANK' ELSE t.payment_method END)=$2
-        AND t.reference_no=$3 LIMIT 1`,
+        WHERE t.owner_id=$1
+        AND coalesce(ac.account_type,CASE WHEN t.payment_method='CHEQUE' THEN 'BANK' ELSE t.payment_method END)=$2
+        AND lower(btrim(t.reference_no)) = lower(btrim($3))
+        AND t.event_type <> 'REVERSAL'
+        AND NOT EXISTS (
+          SELECT 1 FROM transactions r
+          WHERE r.owner_id = t.owner_id AND r.reverses_event_id = t.id
+        )
+        LIMIT 1`,
         [owner, account.account_type, input.referenceNo],
       );
       if (used.rowCount) throw new LedgerError('DUPLICATE_REFERENCE');

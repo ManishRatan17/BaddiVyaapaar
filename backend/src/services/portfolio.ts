@@ -145,9 +145,22 @@ export function portfolio(rows: QueryResultRow[], today: string) {
         i = BigInt(b.interestPaise),
         f = months[m];
       const rate = (row.rates as Rate[]).filter((r) => r.date <= date).at(-1);
+      // REM-03: FLAT_SIMPLE expected monthly interest is based on original disbursed principal
+      // as of `date` while remaining principal > 0, and drops to 0 once settled.
+      const disbursedAsOfDate =
+        row.interest_method === 'FLAT_SIMPLE' && p > 0n
+          ? (row.movements as Movement[])
+              .filter(
+                (e) =>
+                  e.date <= date &&
+                  e.component === 'PRINCIPAL' &&
+                  (e.kind === 'DISBURSEMENT' || e.kind === 'OPENING_BALANCE'),
+              )
+              .reduce((sum, e) => sum + BigInt(e.amount), 0n)
+          : p;
       f[lent ? 'lentMainPaise' : 'borrowedMainPaise'] += p;
       f[lent ? 'lentUnpaidIntPaise' : 'borrowedUnpaidIntPaise'] += i;
-      f[lent ? 'lentExpectedPaise' : 'borrowedExpectedPaise'] += monthly(p, rate);
+      f[lent ? 'lentExpectedPaise' : 'borrowedExpectedPaise'] += monthly(disbursedAsOfDate, rate);
       f.netPaise = f.lentMainPaise - f.borrowedMainPaise;
     }
     const accrued = BigInt(current.interestPaise) + paid + waived;

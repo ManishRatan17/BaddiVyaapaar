@@ -83,3 +83,41 @@ test('BUG-11 & BUG-12: historical monthly expected interest uses the rate active
   assert.equal(result.months['2026-04'].lentExpectedPaise, '50000');
   assert.equal(result.months.ALL.lentExpectedPaise, '50000');
 });
+
+test('REM-03: FLAT_SIMPLE expected monthly interest uses original disbursed principal while active, 0 once settled', () => {
+  const flatLoan = {
+    id: 'loan-flat-expected',
+    person_id: 'person-1',
+    direction: 'LENT',
+    status: 'ACTIVE',
+    start_date: '2026-01-01',
+    interest_method: 'FLAT_SIMPLE',
+    day_count_convention: 'ACTUAL_ACTUAL',
+    include_start_date: true,
+    calendar_month_proration: true,
+    rates: [{ date: '2026-01-01', ppm: '10000', period: 'MONTHLY' }], // 1%/mo
+    movements: [
+      { date: '2026-01-01', kind: 'DISBURSEMENT', component: 'PRINCIPAL', amount: '1000000' }, // ₹10,000
+      { date: '2026-02-01', kind: 'REPAYMENT', component: 'INTEREST', amount: '10000' }, // ₹100
+      { date: '2026-02-01', kind: 'REPAYMENT', component: 'PRINCIPAL', amount: '500000' }, // ₹5,000 repaid -> ₹5,000 left
+    ],
+  };
+
+  const activeResult = portfolio([flatLoan], '2026-03-01');
+  assert.equal(activeResult.months.ALL.lentMainPaise, '500000'); // ₹5,000 remaining
+  assert.equal(activeResult.months.ALL.lentExpectedPaise, '10000'); // ₹100/mo flat (NOT ₹50)
+  assert.equal(activeResult.months['2026-02'].lentExpectedPaise, '10000');
+
+  const settledLoan = {
+    ...flatLoan,
+    status: 'SETTLED',
+    movements: [
+      ...flatLoan.movements,
+      { date: '2026-03-01', kind: 'REPAYMENT', component: 'INTEREST', amount: '10000' },
+      { date: '2026-03-01', kind: 'REPAYMENT', component: 'PRINCIPAL', amount: '500000' },
+    ],
+  };
+  const settledResult = portfolio([settledLoan], '2026-04-01');
+  assert.equal(settledResult.months.ALL.lentMainPaise, '0');
+  assert.equal(settledResult.months.ALL.lentExpectedPaise, '0');
+});

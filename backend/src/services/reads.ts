@@ -181,11 +181,35 @@ export async function read(
   }
   const count = await db.query('SELECT count(*) AS count FROM (' + sql + ') filtered', args);
   const page = await db.query(sql + ` ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`, args);
+  const invalidLoans: Array<{ loanId: string; code: string }> = [];
+  const items = page.rows.map((r) => {
+    try {
+      return present(r, date);
+    } catch (err) {
+      if (isLoan && err instanceof LedgerError) {
+        invalidLoans.push({ loanId: r.id, code: err.message });
+        const base = Object.fromEntries(
+          Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]),
+        );
+        delete base.movements;
+        return {
+          ...base,
+          principalPaise: null,
+          interestPaise: null,
+          totalDuePaise: null,
+          asOf: date,
+          calculationError: err.message,
+        };
+      }
+      throw err;
+    }
+  });
   return {
-    items: page.rows.map((r) => present(r, date)),
+    items,
     total: Number(count.rows[0].count),
     snapshot,
     limit,
     offset,
+    ...(invalidLoans.length > 0 ? { invalidLoans } : {}),
   };
 }
