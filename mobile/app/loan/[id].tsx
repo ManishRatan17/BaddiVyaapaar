@@ -29,13 +29,10 @@ import {
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/Colors';
 import { parseLocalDate } from '@/src/domain/dates';
-import { computeMonthlyInterestPaise } from '@/src/domain/expectedInterest';
 import {
-  addMonthsClamped,
   formatMonthsCompleted,
   formatPrettyDate,
   formatRatePpm,
-  ordinalLabel,
 } from '@/src/domain/format';
 import { formatINR, percentToRatePpm } from '@/src/domain/money';
 import { isLoanSettled } from '@/src/domain/settlement';
@@ -82,7 +79,6 @@ export default function LoanDetailScreen() {
   const summary = id ? getLoanSummary(id) : undefined;
 
   const [rateModalOpen, setRateModalOpen] = useState(false);
-  const [showAccrualSchedule, setShowAccrualSchedule] = useState(false);
 
   // Change Interest Rate
   const [newRate, setNewRate] = useState('');
@@ -135,50 +131,7 @@ export default function LoanDetailScreen() {
   const sortedRatePeriods = [...ratePeriods].sort((a, b) =>
     a.effectiveFrom.localeCompare(b.effectiveFrom)
   );
-  // Derive monthly "Interest Accrued" display rows (1st Month, 2nd Month, ...) up to asOfDate
-  const accrualRows: Array<{
-    kind: 'ACCRUAL';
-    date: string;
-    key: string;
-    monthIndex: number;
-    amountPaise: bigint;
-  }> = [];
-  if (position.principalDisbursedPaise > 0n && activeRate) {
-    const startParsed = parseLocalDate(loan.startDate);
-    const endParsed = parseLocalDate(position.asOfDate);
-    let completedMonths =
-      (endParsed.year - startParsed.year) * 12 + (endParsed.month - startParsed.month);
-    if (endParsed.day < startParsed.day) completedMonths -= 1;
-    completedMonths = Math.max(0, Math.min(completedMonths, 24));
-    const principalBase =
-      loan.interestMethod === 'FLAT_SIMPLE'
-        ? position.principalDisbursedPaise
-        : position.principalOutstandingPaise > 0n
-          ? position.principalOutstandingPaise
-          : position.principalDisbursedPaise;
-    for (let m = 1; m <= completedMonths; m++) {
-      const cycleDate = addMonthsClamped(loan.startDate, m);
-      const rateForCycle =
-        [...sortedRatePeriods].reverse().find((rp) => rp.effectiveFrom <= cycleDate) ??
-        activeRate;
-      const amt = computeMonthlyInterestPaise(
-        principalBase,
-        rateForCycle.ratePpm,
-        rateForCycle.ratePeriod
-      );
-      if (amt > 0n) {
-        accrualRows.push({
-          kind: 'ACCRUAL',
-          date: cycleDate,
-          key: `accrual-${m}-${cycleDate}`,
-          monthIndex: m,
-          amountPaise: amt,
-        });
-      }
-    }
-  }
-
-  // Build unified audit log: transactions + rate changes + optional monthly accrual rows (newest first)
+  // Build unified audit log: transactions + rate changes (newest first)
   const timelineItems: Array<
     | { kind: 'EVENT'; date: string; key: string; event: (typeof events)[number] }
     | {
@@ -190,13 +143,6 @@ export default function LoanDetailScreen() {
         toRatePpm: bigint;
         toPeriod: RatePeriod;
       }
-    | {
-        kind: 'ACCRUAL';
-        date: string;
-        key: string;
-        monthIndex: number;
-        amountPaise: bigint;
-      }
   > = [
     ...events.map((event) => ({
       kind: 'EVENT' as const,
@@ -204,7 +150,6 @@ export default function LoanDetailScreen() {
       key: event.id,
       event,
     })),
-    ...(showAccrualSchedule ? accrualRows : []),
     ...sortedRatePeriods.slice(1).map((curr, idx) => {
       const prev = sortedRatePeriods[idx];
       return {
@@ -220,9 +165,8 @@ export default function LoanDetailScreen() {
   ].sort((a, b) => {
     const cmp = b.date.localeCompare(a.date);
     if (cmp !== 0) return cmp;
-    const rank = (k: 'RATE_CHANGE' | 'EVENT' | 'ACCRUAL') =>
-      k === 'RATE_CHANGE' ? 0 : k === 'EVENT' ? 1 : 2;
-    return rank(a.kind) - rank(b.kind);
+    if (a.kind === b.kind) return 0;
+    return a.kind === 'RATE_CHANGE' ? -1 : 1;
   });
 
   const handleShareStatement = async () => {
@@ -550,48 +494,11 @@ export default function LoanDetailScreen() {
         </View>
       )}
 
-      {/* Recent Transactions (unified TransactionRow + collapsible monthly accruals) */}
-      <View style={styles.timelineHeaderRow}>
-        <View style={{ flex: 1 }}>
-          <SectionHeader
-            title="Recent Transactions"
-            trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
-          />
-        </View>
-      </View>
-      {accrualRows.length > 0 ? (
-        <View style={styles.accrualToggleRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showAccrualSchedule }}
-            onPress={() => setShowAccrualSchedule((prev) => !prev)}
-            style={[
-              styles.accrualTogglePill,
-              {
-                backgroundColor: showAccrualSchedule
-                  ? palette.borrowedBg
-                  : palette.surfaceSubtle,
-                borderColor: showAccrualSchedule
-                  ? palette.borrowed
-                  : palette.border,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.accrualToggleText,
-                {
-                  color: showAccrualSchedule
-                    ? palette.borrowed
-                    : palette.textSecondary,
-                },
-              ]}>
-              {showAccrualSchedule
-                ? `Hide Monthly Accruals (${accrualRows.length})`
-                : `Show Monthly Accruals (${accrualRows.length})`}
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {/* Recent Transactions (unified TransactionRow) */}
+      <SectionHeader
+        title="Recent Transactions"
+        trailing={`${timelineItems.length} ${timelineItems.length === 1 ? 'entry' : 'entries'}`}
+      />
       <Card padded={false}>
         {timelineItems.length === 0 ? (
           <View style={styles.emptyBox}>
@@ -601,22 +508,6 @@ export default function LoanDetailScreen() {
           </View>
         ) : (
           timelineItems.map((entry, idx) => {
-            if (entry.kind === 'ACCRUAL') {
-              return (
-                <TransactionRow
-                  key={entry.key}
-                  iconGlyph="◷"
-                  iconBg={palette.borrowedBg}
-                  iconFg={palette.borrowed}
-                  title="Interest Accrued"
-                  subtitle={`${formatPrettyDate(entry.date)} · ${ordinalLabel(entry.monthIndex)} Month`}
-                  amountText={formatINR(entry.amountPaise)}
-                  amountColor={palette.borrowed}
-                  pillLabel="Interest"
-                  showTopBorder={idx > 0}
-                />
-              );
-            }
 
             if (entry.kind === 'RATE_CHANGE') {
               const samePeriod = entry.fromPeriod === entry.toPeriod;
@@ -1034,23 +925,5 @@ const styles = StyleSheet.create({
   modalBody: {
     gap: Spacing.md,
     paddingBottom: Spacing.xl,
-  },
-  timelineHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  accrualToggleRow: {
-    flexDirection: 'row',
-    marginTop: -6,
-  },
-  accrualTogglePill: {
-    borderWidth: 1,
-    borderRadius: Radius.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  accrualToggleText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
 });

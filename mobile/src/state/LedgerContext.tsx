@@ -146,6 +146,7 @@ interface LedgerContextValue {
   kpis: DashboardKPIs;
   getLoanSummary: (loanId: string) => LoanSummary | undefined;
   addPerson: (input: { name: string; phone?: string; notes?: string }) => Promise<PersonRecord>;
+  softDeletePerson: (personId: string) => Promise<void>;
   addLoan: (input: AddLoanFormInput) => Promise<LoanRecord>;
   recordPayment: (input: RecordPaymentFormInput) => Promise<void>;
   changeInterestRate: (params: {
@@ -500,6 +501,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [assertOnlineWrite, refreshFromServer, handleWriteError]
   );
 
+  const softDeletePerson = useCallback(async (_personId: string) => {
+    assertOnlineWrite();
+    throw new Error(
+      'Deleting contacts is not yet supported by the cloud API. No local changes were made.'
+    );
+  }, [assertOnlineWrite]);
+
   const addLoan = useCallback(
     async (input: AddLoanFormInput) => {
       const client = assertOnlineWrite();
@@ -751,6 +759,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       changeInterestRate,
@@ -779,6 +788,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       kpis,
       getLoanSummary,
       addPerson,
+      softDeletePerson,
       addLoan,
       recordPayment,
       changeInterestRate,
